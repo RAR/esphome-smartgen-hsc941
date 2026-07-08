@@ -101,7 +101,7 @@ smartgen_hsc941_web:
   smartgen_hsc941_id: genset   # ID of the smartgen_hsc941 hub
   port: 80                     # HTTP port (default: 8080)
   single_phase: true           # Hide Phase B/C columns (default: false)
-  pin_code: "1234"             # 4-digit PIN to unlock controls (default: none)
+  pin_code: "1234"             # 4-digit UI lock for controls, client-side only (default: none)
   buzzer_pin: 46               # GPIO for alarm buzzer (default: none)
   language: en                 # UI language (default: en)
 
@@ -139,7 +139,7 @@ smartgen_hsc941_web:
 | `smartgen_hsc941_id` | **Yes** | — | ID of the `smartgen_hsc941` hub component |
 | `port` | No | `8080` | TCP port for the web server |
 | `single_phase` | No | `false` | Hide Phase B/C columns for single-phase generators |
-| `pin_code` | No | `""` | 4-digit PIN required to unlock engine controls |
+| `pin_code` | No | `""` | 4-digit code for a **client-side UI lock** on engine controls (must be exactly 4 digits, or empty to disable). This is a convenience lock in the browser only — **not** authentication. Anyone with network access to the port can still issue commands via the REST API. |
 | `buzzer_pin` | No | — | GPIO pin for alarm buzzer (0–48) |
 | `language` | No | `en` | Dashboard UI language |
 | `tank_size` | No | `0` | Fuel tank capacity (0 = fuel tracking disabled) |

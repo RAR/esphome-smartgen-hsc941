@@ -9,6 +9,8 @@
 #include <nvs_flash.h>
 #include <nvs.h>
 #include <esp_spiffs.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <string>
 #include <array>
 #include <vector>
@@ -154,7 +156,10 @@ class SmartgenHSC941Web : public Component {
 
   // Event log
   void log_event(const std::string &message);
-  const std::vector<EventEntry> &get_event_log() const { return this->event_log_; }
+  // Returns a thread-safe copy of the event log (guarded by data_mutex_).
+  // The log is written from both the main loop and the HTTP task, so callers
+  // on other tasks (e.g. the display bridge) must never hold a raw reference.
+  std::vector<EventEntry> get_event_log_copy();
 
   // Maintenance
   const std::array<MaintenanceItem, MAX_MAINT_ITEMS> &get_maint_items() const { return this->maint_items_; }
@@ -172,8 +177,8 @@ class SmartgenHSC941Web : public Component {
   const std::string &get_fuel_type() const { return this->fuel_type_; }
   const std::string &get_fuel_unit() const { return this->fuel_unit_; }
 
-  // Runtime history
-  const std::vector<RuntimeDay> &get_runtime_history() const { return this->runtime_history_; }
+  // Runtime history — thread-safe copy (guarded by data_mutex_)
+  std::vector<RuntimeDay> get_runtime_history_copy();
 
   // Language
   const std::string &get_language() const { return this->language_; }
@@ -229,6 +234,9 @@ class SmartgenHSC941Web : public Component {
 
   // ── Event log ──
   std::vector<EventEntry> event_log_;
+  // Guards event_log_, runtime_history_ and the battery history buffers, all of
+  // which are written on the main loop task and read/written on the HTTP task.
+  SemaphoreHandle_t data_mutex_{nullptr};
   bool spiffs_mounted_{false};
   bool prev_connected_{false};
   bool prev_shutdown_{false};

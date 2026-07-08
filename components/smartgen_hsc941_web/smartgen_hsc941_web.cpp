@@ -1783,6 +1783,10 @@ function applyI18n(lang){if(i18nDone||!lang||lang==='en')return;const t=I18N[lan
 
 void SmartgenHSC941Web::setup() {
   ESP_LOGCONFIG(TAG, "Setting up SmartGen HSC941 Web UI...");
+  this->data_mutex_ = xSemaphoreCreateMutex();
+  if (!this->data_mutex_) {
+    ESP_LOGE(TAG, "Failed to create data mutex");
+  }
   this->init_spiffs_();
   this->load_event_log_();
   this->load_exercise_config_();
@@ -2180,7 +2184,9 @@ void SmartgenHSC941Web::append_event_to_file_(const std::string &message, time_t
 }
 
 void SmartgenHSC941Web::clear_event_log_file_() {
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
   this->event_log_.clear();
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
   if (this->spiffs_mounted_) {
     unlink(LOG_FILE_PATH);
     ESP_LOGI(TAG, "Event log cleared");
@@ -2192,15 +2198,26 @@ void SmartgenHSC941Web::log_event(const std::string &message) {
   EventEntry entry;
   entry.timestamp = now_t;
   entry.message = message;
-  this->event_log_.push_back(std::move(entry));
 
+  // Guard the vector — log_event() is called from both the main loop and the
+  // HTTP task. Release before the (slow) file append, which needs no lock.
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
+  this->event_log_.push_back(std::move(entry));
   // Trim if over capacity
   if (this->event_log_.size() > MAX_LOG_ENTRIES) {
     this->event_log_.erase(this->event_log_.begin());
   }
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
 
   this->append_event_to_file_(message, now_t);
   ESP_LOGI(TAG, "Event: %s", message.c_str());
+}
+
+std::vector<EventEntry> SmartgenHSC941Web::get_event_log_copy() {
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
+  std::vector<EventEntry> copy = this->event_log_;
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
+  return copy;
 }
 
 void SmartgenHSC941Web::check_alarm_transitions_() {
@@ -2482,8 +2499,17 @@ void SmartgenHSC941Web::load_runtime_history_() {
   ESP_LOGI(TAG, "Loaded %u runtime history entries", (unsigned)this->runtime_history_.size());
 }
 
+std::vector<RuntimeDay> SmartgenHSC941Web::get_runtime_history_copy() {
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
+  std::vector<RuntimeDay> copy = this->runtime_history_;
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
+  return copy;
+}
+
 void SmartgenHSC941Web::save_runtime_day_(const char *date, float hours) {
   if (!this->spiffs_mounted_) return;
+  // Guard runtime_history_ — written here on the main loop, read on the HTTP task.
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
   // Check if last entry is same date — update it
   if (!this->runtime_history_.empty()) {
     auto &last = this->runtime_history_.back();
@@ -2497,6 +2523,7 @@ void SmartgenHSC941Web::save_runtime_day_(const char *date, float hours) {
         }
         fclose(f);
       }
+      if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
       return;
     }
   }
@@ -2517,6 +2544,7 @@ void SmartgenHSC941Web::save_runtime_day_(const char *date, float hours) {
     }
     fclose(f);
   }
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
 }
 
 void SmartgenHSC941Web::check_runtime_history_() {
@@ -2629,8 +2657,12 @@ void SmartgenHSC941Web::start_exercise_() {
   this->exercise_fail_reason_.clear();
   this->exercise_start_cmd_sent_ = false;
 
-  // Switch to manual mode first
-  this->controller_->write_coil(4, true);  // Manual mode
+  // Switch to manual mode first. The exercise state machine advances off the
+  // main loop and gates on sensor state (RPM, shutdown flags), not on the write
+  // result, so queue the write non-blocking. (Reached from the main-loop
+  // scheduler and from the manual-trigger HTTP handler, whose response does not
+  // depend on the write result either.)
+  this->controller_->queue_coil_write(4, true);  // Manual mode
   this->exercise_state_ = ExerciseState::STARTING;
   this->exercise_phase_start_ = millis();
 
@@ -2657,7 +2689,7 @@ void SmartgenHSC941Web::exercise_step_() {
     case ExerciseState::STARTING: {
       // After 3s delay (for manual mode to register), send start command once
       if (!this->exercise_start_cmd_sent_ && phase_elapsed > 3000) {
-        this->controller_->write_coil(0, true);  // Start engine
+        this->controller_->queue_coil_write(0, true);  // Start engine
         this->exercise_start_cmd_sent_ = true;
         ESP_LOGI(TAG, "Exercise: start command sent, waiting for engine RPM...");
       }
@@ -2670,8 +2702,8 @@ void SmartgenHSC941Web::exercise_step_() {
         this->exercise_state_ = ExerciseState::FAILED;
         this->exercise_phase_start_ = millis();
         // Try to return to safe state
-        this->controller_->write_coil(1, true);  // Stop
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(1, true);  // Stop
+        this->controller_->queue_coil_write(3, true);  // Auto mode
         break;
       }
 
@@ -2682,7 +2714,7 @@ void SmartgenHSC941Web::exercise_step_() {
         this->exercise_fail_reason_ = "Shutdown during start";
         this->exercise_state_ = ExerciseState::FAILED;
         this->exercise_phase_start_ = millis();
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(3, true);  // Auto mode
         break;
       }
 
@@ -2697,7 +2729,7 @@ void SmartgenHSC941Web::exercise_step_() {
 
         // Optionally close transfer switch
         if (this->exercise_cfg_.load_transfer) {
-          this->controller_->write_coil(6, true);  // Gen switch on
+          this->controller_->queue_coil_write(6, true);  // Gen switch on
           ESP_LOGI(TAG, "Exercise: transfer switch closed");
         }
         break;
@@ -2711,8 +2743,8 @@ void SmartgenHSC941Web::exercise_step_() {
         this->exercise_fail_reason_ = "Start timeout (no RPM)";
         this->exercise_state_ = ExerciseState::FAILED;
         this->exercise_phase_start_ = millis();
-        this->controller_->write_coil(1, true);  // Stop
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(1, true);  // Stop
+        this->controller_->queue_coil_write(3, true);  // Auto mode
       }
       break;
     }
@@ -2726,9 +2758,9 @@ void SmartgenHSC941Web::exercise_step_() {
         this->exercise_state_ = ExerciseState::FAILED;
         this->exercise_phase_start_ = millis();
         if (this->exercise_cfg_.load_transfer) {
-          this->controller_->write_coil(5, true);  // Gen switch off
+          this->controller_->queue_coil_write(5, true);  // Gen switch off
         }
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(3, true);  // Auto mode
         break;
       }
 
@@ -2741,9 +2773,9 @@ void SmartgenHSC941Web::exercise_step_() {
         this->exercise_state_ = ExerciseState::FAILED;
         this->exercise_phase_start_ = millis();
         if (this->exercise_cfg_.load_transfer) {
-          this->controller_->write_coil(5, true);  // Gen switch off
+          this->controller_->queue_coil_write(5, true);  // Gen switch off
         }
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(3, true);  // Auto mode
         break;
       }
 
@@ -2754,7 +2786,7 @@ void SmartgenHSC941Web::exercise_step_() {
         ESP_LOGI(TAG, "Exercise: duration complete, beginning cooldown");
         // Open transfer switch first if it was closed
         if (this->exercise_cfg_.load_transfer) {
-          this->controller_->write_coil(5, true);  // Gen switch off
+          this->controller_->queue_coil_write(5, true);  // Gen switch off
           ESP_LOGI(TAG, "Exercise: transfer switch opened");
         }
         this->exercise_state_ = ExerciseState::COOLDOWN;
@@ -2766,7 +2798,7 @@ void SmartgenHSC941Web::exercise_step_() {
     case ExerciseState::COOLDOWN:
       // Wait for transfer switch to open before stopping engine
       if (phase_elapsed > COOLDOWN_DELAY_MS) {
-        this->controller_->write_coil(1, true);  // Stop engine
+        this->controller_->queue_coil_write(1, true);  // Stop engine
         this->exercise_state_ = ExerciseState::STOPPING;
         this->exercise_phase_start_ = millis();
         ESP_LOGI(TAG, "Exercise: stop command sent, waiting for engine to stop");
@@ -2779,7 +2811,7 @@ void SmartgenHSC941Web::exercise_step_() {
         if (this->controller_->is_engine_running()) {
           ESP_LOGW(TAG, "Exercise: engine still running after stop timeout, forcing auto mode");
         }
-        this->controller_->write_coil(3, true);  // Auto mode
+        this->controller_->queue_coil_write(3, true);  // Auto mode
         this->exercise_state_ = ExerciseState::IDLE;
         this->log_event("Exercise complete");
         ESP_LOGI(TAG, "Exercise: complete, returned to auto mode");
@@ -3131,7 +3163,6 @@ esp_err_t SmartgenHSC941Web::handle_api_status_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 
@@ -3199,7 +3230,6 @@ esp_err_t SmartgenHSC941Web::handle_api_command_(httpd_req_t *req) {
   }
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *resp = ok ? R"({"ok":true})" : R"({"ok":false,"error":"write failed"})";
   return httpd_resp_send(req, resp, strlen(resp));
 }
@@ -3262,7 +3292,6 @@ esp_err_t SmartgenHSC941Web::handle_api_relay_(httpd_req_t *req) {
   }
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *resp = R"({"ok":true})";
   return httpd_resp_send(req, resp, strlen(resp));
 }
@@ -3305,7 +3334,6 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_get_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json, strlen(json));
 }
 
@@ -3334,7 +3362,6 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
   if (strstr(body, "\"action\"") != nullptr && strstr(body, "\"stop\"") != nullptr) {
     self->stop_exercise_();
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     const char *r = R"({"ok":true,"msg":"Exercise stopped"})";
     return httpd_resp_send(req, r, strlen(r));
   }
@@ -3343,13 +3370,11 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
   if (strstr(body, "\"action\"") != nullptr && strstr(body, "\"start\"") != nullptr) {
     if (self->get_exercise_state() != ExerciseState::IDLE) {
       httpd_resp_set_type(req, "application/json");
-      httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
       const char *r = R"({"ok":false,"error":"Exercise already running"})";
       return httpd_resp_send(req, r, strlen(r));
     }
     self->start_exercise_();
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     const char *r = R"({"ok":true,"msg":"Exercise started"})";
     return httpd_resp_send(req, r, strlen(r));
   }
@@ -3380,7 +3405,6 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
   self->exercise_triggered_today_ = false;
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *r = R"({"ok":true,"msg":"Config saved"})";
   return httpd_resp_send(req, r, strlen(r));
 }
@@ -3456,7 +3480,6 @@ esp_err_t SmartgenHSC941Web::handle_api_thermostat_get_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 
@@ -3533,7 +3556,6 @@ esp_err_t SmartgenHSC941Web::handle_api_thermostat_post_(httpd_req_t *req) {
   self->log_event("Thermostat config saved");
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *r = R"({"ok":true,"msg":"Thermostat config saved"})";
   return httpd_resp_send(req, r, strlen(r));
 }
@@ -3549,12 +3571,13 @@ esp_err_t SmartgenHSC941Web::handle_api_eventlog_get_(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  const auto &log = self->get_event_log();
+  // Copy out under the lock, then build the response from the copy so the
+  // (slow) chunked send never holds the mutex or races the writers.
+  std::vector<EventEntry> log = self->get_event_log_copy();
 
   // Build JSON: {"events":[{"ts":123456,"time":"2026-03-02 18:30","msg":"..."},...]
   // Newest first. Use chunked encoding to avoid huge single buffer.
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
 
   httpd_resp_sendstr_chunk(req, "{\"events\":[");
 
@@ -3617,14 +3640,13 @@ esp_err_t SmartgenHSC941Web::handle_api_eventlog_post_(httpd_req_t *req) {
 
   // Parse action: {"action":"clear"}
   if (strstr(body, "\"clear\"")) {
-    self->event_log_.clear();
+    // clear_event_log_file_() clears event_log_ under data_mutex_.
     self->clear_event_log_file_();
     self->log_event("Event log cleared");
     ESP_LOGI(TAG, "Event log cleared by user");
   }
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *r = R"({"ok":true})";
   return httpd_resp_send(req, r, strlen(r));
 }
@@ -3679,7 +3701,6 @@ esp_err_t SmartgenHSC941Web::handle_api_maintenance_get_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 
@@ -3780,7 +3801,6 @@ esp_err_t SmartgenHSC941Web::handle_api_maintenance_post_(httpd_req_t *req) {
 
   delete[] body;
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *r = R"({"ok":true})";
   return httpd_resp_send(req, r, strlen(r));
 }
@@ -3847,7 +3867,6 @@ esp_err_t SmartgenHSC941Web::handle_api_fuel_get_(httpd_req_t *req) {
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
     return httpd_resp_send(req, json, strlen(json));
   }
 
@@ -3895,7 +3914,6 @@ esp_err_t SmartgenHSC941Web::handle_api_fuel_get_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json, strlen(json));
 }
 
@@ -3931,7 +3949,6 @@ esp_err_t SmartgenHSC941Web::handle_api_fuel_post_(httpd_req_t *req) {
   }
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *r = R"({"ok":true})";
   return httpd_resp_send(req, r, strlen(r));
 }
@@ -3947,6 +3964,8 @@ void SmartgenHSC941Web::sample_battery_voltage_() {
   float v = sens->state;
   if (v <= 0 || std::isnan(v)) return;
 
+  // Guard the buffers — written here on the main loop, read on the HTTP task.
+  if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
   // Push into circular buffer
   this->batt_hist_buf_[this->batt_hist_head_] = v;
   this->batt_hist_head_ = (this->batt_hist_head_ + 1) % BATT_HIST_SIZE;
@@ -3958,6 +3977,7 @@ void SmartgenHSC941Web::sample_battery_voltage_() {
   if (v > this->batt_24h_max_) this->batt_24h_max_ = v;
   this->batt_24h_sum_ += v;
   this->batt_24h_count_++;
+  if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
 }
 
 esp_err_t SmartgenHSC941Web::handle_api_battery_history_(httpd_req_t *req) {
@@ -3971,6 +3991,8 @@ esp_err_t SmartgenHSC941Web::handle_api_battery_history_(httpd_req_t *req) {
   json.reserve(2048);
   json += "{\"samples\":[";
 
+  // Guard the buffers — read here on the HTTP task, written on the main loop.
+  if (self->data_mutex_) xSemaphoreTake(self->data_mutex_, portMAX_DELAY);
   size_t n = self->batt_hist_count_;
   if (n > 0) {
     // Read oldest to newest from the circular buffer
@@ -4002,10 +4024,10 @@ esp_err_t SmartgenHSC941Web::handle_api_battery_history_(httpd_req_t *req) {
   snprintf(cb, sizeof(cb), "%u", (unsigned)self->batt_24h_count_);
   json += cb;
   json += '}';
+  if (self->data_mutex_) xSemaphoreGive(self->data_mutex_);
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 
@@ -4020,7 +4042,7 @@ esp_err_t SmartgenHSC941Web::handle_api_runtime_history_(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-  const auto &hist = self->get_runtime_history();
+  std::vector<RuntimeDay> hist = self->get_runtime_history_copy();
   std::string json;
   json.reserve(512);
   json += "{\"days\":[";
@@ -4038,7 +4060,6 @@ esp_err_t SmartgenHSC941Web::handle_api_runtime_history_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 
@@ -4081,7 +4102,6 @@ esp_err_t SmartgenHSC941Web::handle_api_buzzer_post_(httpd_req_t *req) {
   }
 
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   const char *resp = ok ? R"({"ok":true})" : R"({"ok":false})";
   return httpd_resp_send(req, resp, strlen(resp));
 }
@@ -4131,7 +4151,6 @@ esp_err_t SmartgenHSC941Web::handle_api_config_get_(httpd_req_t *req) {
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
-  httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   return httpd_resp_send(req, json.c_str(), json.size());
 }
 

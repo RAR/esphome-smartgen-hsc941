@@ -5,6 +5,8 @@ from esphome.components.esp32 import include_builtin_idf_component
 
 CODEOWNERS = ["@rar"]
 DEPENDENCIES = ["smartgen_hsc941", "network", "esp32"]
+# smartgen_hsc941_web.h includes switch.h even when no relay is configured
+AUTO_LOAD = ["switch"]
 
 CONF_SMARTGEN_ID = "smartgen_hsc941_id"
 CONF_CSS_URL = "css_url"
@@ -29,6 +31,19 @@ CONF_RELAY_NAMES = [f"relay_{i}_name" for i in range(1, 9)]
 
 smartgen_hsc941_web_ns = cg.esphome_ns.namespace("smartgen_hsc941_web")
 SmartgenHSC941Web = smartgen_hsc941_web_ns.class_("SmartgenHSC941Web", cg.Component)
+
+
+def _validate_pin_code(value):
+    # Empty/unset disables the UI lock; otherwise it must be exactly 4 digits.
+    # The JS treats a 4-digit value as enabled and interpolates it into a
+    # <script> block, so constraining the character set also removes any
+    # injection risk. This is a client-side UI lock only, not authentication.
+    value = cv.string(value)
+    if value == "":
+        return value
+    if len(value) != 4 or not value.isdigit():
+        raise cv.Invalid("pin_code must be exactly 4 digits (or empty to disable)")
+    return value
 
 # Import parent component and ESPHome base types
 from ..smartgen_hsc941 import SmartgenHSC941
@@ -56,7 +71,7 @@ schema = {
     cv.Optional(CONF_MAINS_SENSOR_ID): cv.use_id(BinarySensor),
     cv.Optional(CONF_FUEL_LEVEL_ID): cv.use_id(Sensor),
     cv.Optional(CONF_BUZZER_PIN): cv.int_range(min=0, max=48),
-    cv.Optional(CONF_PIN_CODE, default=""): cv.string,
+    cv.Optional(CONF_PIN_CODE, default=""): _validate_pin_code,
     cv.Optional(CONF_AMBIENT_TEMP_ID): cv.use_id(Sensor),
     cv.Optional(CONF_AMBIENT_TEMP_NAME, default="Ambient Temp"): cv.string,
     cv.Optional(CONF_AMBIENT_HUMIDITY_ID): cv.use_id(Sensor),
