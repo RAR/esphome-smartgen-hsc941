@@ -12,13 +12,14 @@ static const char *const TAG = "smartgen_hsc941_display";
 // Static hub pointer for C button callbacks
 static smartgen_hsc941::SmartgenHSC941 *s_hub = nullptr;
 
-// Button event callbacks
-static void btn_start_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(0, true); }
-static void btn_stop_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(1, true); }
-static void btn_auto_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(3, true); }
-static void btn_manual_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(4, true); }
-static void btn_xfer_on_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(6, true); }
-static void btn_xfer_off_cb(lv_event_t *e) { if (s_hub) s_hub->write_coil(5, true); }
+// Button event callbacks — these fire inside ui_tick() on the main loop, so
+// queue the write (non-blocking) rather than stalling the loop up to ~2.5 s.
+static void btn_start_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(0, true); }
+static void btn_stop_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(1, true); }
+static void btn_auto_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(3, true); }
+static void btn_manual_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(4, true); }
+static void btn_xfer_on_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(6, true); }
+static void btn_xfer_off_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(5, true); }
 
 static void pulse_anim_cb(void *obj, int32_t v) {
   lv_obj_set_style_outline_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
@@ -29,7 +30,7 @@ static void set_btn_active(lv_obj_t *btn, bool active) {
 
   if (active && !currently_active) {
     // Becoming active — set up outline and start animation
-    lv_color_t border_col = lv_obj_get_style_border_color(btn, 0);
+    lv_color_t border_col = lv_obj_get_style_border_color(btn, LV_PART_MAIN);
     lv_obj_set_style_outline_color(btn, border_col, 0);
     lv_obj_set_style_outline_width(btn, 2, 0);
     lv_obj_set_style_outline_pad(btn, 2, 0);
@@ -45,11 +46,22 @@ static void set_btn_active(lv_obj_t *btn, bool active) {
     lv_anim_start(&a);
   } else if (!active && currently_active) {
     // Becoming inactive — stop animation and hide outline
-    lv_anim_del(btn, pulse_anim_cb);
+    lv_anim_delete(btn, pulse_anim_cb);
     lv_obj_set_style_outline_width(btn, 0, 0);
     lv_obj_set_style_outline_opa(btn, LV_OPA_TRANSP, 0);
   }
   // If state unchanged, do nothing — let animation run undisturbed
+}
+
+// Create a full-width list row with the shared background style.
+// Caller applies its own text color afterwards.
+static lv_obj_t *add_list_item(lv_obj_t *list, const char *text) {
+  lv_obj_t *item = lv_label_create(list);
+  lv_label_set_text(item, text);
+  lv_obj_set_width(item, LV_PCT(100));
+  lv_obj_set_style_bg_color(item, lv_color_hex(0x282b30), 0);
+  lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);
+  return item;
 }
 
 void SmartgenHSC941Display::setup() {
@@ -129,11 +141,13 @@ void SmartgenHSC941Display::update_gauges_() {
   float tank_size = 0;
   float burn_rate = 0;
 
+#ifdef USE_SMARTGEN_HSC941_WEB
   if (this->web_) {
     if (!fuel_src) fuel_src = this->web_->get_fuel_level_sensor();
     tank_size = this->web_->get_tank_size();
     burn_rate = this->web_->get_effective_burn_rate();
   }
+#endif
 
   if (fuel_src && fuel_src->has_state() && tank_size > 0) {
     float pct = fuel_src->state;
@@ -199,18 +213,8 @@ void SmartgenHSC941Display::update_engine_data_() {
 
   auto *es = this->hub_->get_engine_running_status_sensor();
   if (es && es->has_state()) {
-    int state = (int) es->state;
-    const char *text = "Unknown";
-    switch (state) {
-      case 0: text = "Stopped"; break;
-      case 1: text = "Pre-Heat"; break;
-      case 2: text = "Pre-Crank"; break;
-      case 3: text = "Cranking"; break;
-      case 4: text = "Safety On"; break;
-      case 5: text = "Cooling Down"; break;
-      case 6: text = "Running"; break;
-    }
-    lv_label_set_text(objects.engine_state_label, text);
+    lv_label_set_text(objects.engine_state_label,
+                      smartgen_hsc941::SmartgenHSC941::engine_state_text((int) es->state));
   }
 
   if (this->hub_->is_in_auto_mode())
@@ -261,7 +265,11 @@ void SmartgenHSC941Display::update_power_tab_() {
     return;
 
   char buf[24];
-  bool single = this->web_ ? this->web_->is_single_phase() : true;
+  bool single = true;
+#ifdef USE_SMARTGEN_HSC941_WEB
+  if (this->web_)
+    single = this->web_->is_single_phase();
+#endif
 
   // L1 panel — voltage, current + power
   auto *va = this->hub_->get_gen_voltage_a_sensor();
@@ -387,9 +395,7 @@ void SmartgenHSC941Display::update_alarms_() {
   lv_obj_clean(objects.alarm_list);
 
   auto add_alarm = [](lv_obj_t *list, const char *text, uint32_t color) {
-    lv_obj_t *item = lv_list_add_text(list, text);
-    lv_obj_set_style_bg_color(item, lv_color_hex(0x282b30), 0);
-    lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);
+    lv_obj_t *item = add_list_item(list, text);
     lv_obj_set_style_text_color(item, lv_color_hex(color), 0);
   };
 
@@ -453,7 +459,7 @@ void SmartgenHSC941Display::update_status_bar_() {
   // Time
   auto now = ::time(nullptr);
   auto *tm = ::localtime(&now);
-  if (tm->tm_year > 100) {
+  if (tm && tm->tm_year > 100) {
     char buf[12];
     int hour = tm->tm_hour % 12;
     if (hour == 0) hour = 12;
@@ -468,10 +474,13 @@ void SmartgenHSC941Display::update_status_bar_() {
 //  Event Log — reads from web component's shared log
 // ============================================================
 void SmartgenHSC941Display::update_event_log_() {
+#ifdef USE_SMARTGEN_HSC941_WEB
   if (!this->web_)
     return;
 
-  auto &log = this->web_->get_event_log();
+  // Copy the log out of the web component under its lock — it is written from
+  // both the main loop and the HTTP task, so we must never hold a reference.
+  std::vector<smartgen_hsc941_web::EventEntry> log = this->web_->get_event_log_copy();
 
   // Only rebuild if count changed
   if (log.size() == this->prev_event_count_)
@@ -488,7 +497,7 @@ void SmartgenHSC941Display::update_event_log_() {
     // Format timestamp with date
     auto *tm = localtime(&entry.timestamp);
     char buf[128];
-    if (tm->tm_year > 100) {
+    if (tm && tm->tm_year > 100) {
       snprintf(buf, sizeof(buf), "%02d/%02d %02d:%02d:%02d  %s",
                tm->tm_mon + 1, tm->tm_mday,
                tm->tm_hour, tm->tm_min, tm->tm_sec,
@@ -497,9 +506,7 @@ void SmartgenHSC941Display::update_event_log_() {
       snprintf(buf, sizeof(buf), "%s", entry.message.c_str());
     }
 
-    lv_obj_t *item = lv_list_add_text(objects.event_log_list, buf);
-    lv_obj_set_style_bg_color(item, lv_color_hex(0x282b30), 0);
-    lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);
+    lv_obj_t *item = add_list_item(objects.event_log_list, buf);
 
     // Color-code: red for errors, amber for warnings, default for info
     auto &msg = entry.message;
@@ -521,11 +528,10 @@ void SmartgenHSC941Display::update_event_log_() {
   }
 
   if (log.empty()) {
-    lv_obj_t *item = lv_list_add_text(objects.event_log_list, "No events");
-    lv_obj_set_style_bg_color(item, lv_color_hex(0x282b30), 0);
-    lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);
+    lv_obj_t *item = add_list_item(objects.event_log_list, "No events");
     lv_obj_set_style_text_color(item, lv_color_hex(0x6b7394), 0);
   }
+#endif  // USE_SMARTGEN_HSC941_WEB
 }
 
 }  // namespace smartgen_hsc941_display

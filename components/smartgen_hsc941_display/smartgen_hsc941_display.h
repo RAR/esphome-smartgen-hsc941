@@ -2,7 +2,9 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/smartgen_hsc941/smartgen_hsc941.h"
+#ifdef USE_SMARTGEN_HSC941_WEB
 #include "esphome/components/smartgen_hsc941_web/smartgen_hsc941_web.h"
+#endif
 
 // EEZ Studio generated UI (files copied flat into component dir)
 extern "C" {
@@ -18,7 +20,9 @@ namespace smartgen_hsc941_display {
 class SmartgenHSC941Display : public Component {
  public:
   void set_hub(smartgen_hsc941::SmartgenHSC941 *hub) { this->hub_ = hub; }
+#ifdef USE_SMARTGEN_HSC941_WEB
   void set_web(smartgen_hsc941_web::SmartgenHSC941Web *web) { this->web_ = web; }
+#endif
   void set_fuel_sensor(sensor::Sensor *s) { this->fuel_sensor_ = s; }
 
   float get_setup_priority() const override { return setup_priority::LATE; }
@@ -27,7 +31,9 @@ class SmartgenHSC941Display : public Component {
 
  protected:
   smartgen_hsc941::SmartgenHSC941 *hub_{nullptr};
+#ifdef USE_SMARTGEN_HSC941_WEB
   smartgen_hsc941_web::SmartgenHSC941Web *web_{nullptr};
+#endif
   sensor::Sensor *fuel_sensor_{nullptr};
 
   // Update LVGL widgets from hub sensor data

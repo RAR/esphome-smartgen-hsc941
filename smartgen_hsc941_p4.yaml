@@ -89,6 +89,10 @@ display:
     dimensions:
       width: 1024
       height: 600
+      # This 1024x600 panel differs from the WAVESHARE-P4-NANO-10.1 preset's
+      # 800x1280 native size; explicit pads tell ESPHome >=2026.6 the real size
+      pad_width: 0
+      pad_height: 0
     hsync_pulse_width: 40
     hsync_front_porch: 40
     hsync_back_porch: 140
@@ -158,6 +162,8 @@ sensor:
     gen_voltage_a:
       name: "${friendly_name} Voltage"
       id: sen_voltage
+      filters:
+        - delta: 0.5
       on_value:
         then:
           - lvgl.arc.update:
@@ -165,13 +171,19 @@ sensor:
               value: !lambda return (int)x;
           - lvgl.label.update:
               id: lbl_voltage_val
-              text: !lambda |-
-                char buf[8];
-                snprintf(buf, sizeof(buf), "%.0f", x);
-                return std::string(buf);
+              text:
+                format: "%.0f"
+                args: [ x ]
+          - lvgl.label.update:
+              id: lbl_l1_volts
+              text:
+                format: "%.0f V"
+                args: [ x ]
     gen_frequency:
       name: "${friendly_name} Frequency"
       id: sen_frequency
+      filters:
+        - delta: 0.05
       on_value:
         then:
           - lvgl.arc.update:
@@ -179,13 +191,19 @@ sensor:
               value: !lambda return (int)(x * 100);
           - lvgl.label.update:
               id: lbl_freq_val
-              text: !lambda |-
-                char buf[8];
-                snprintf(buf, sizeof(buf), "%.1f", x);
-                return std::string(buf);
+              text:
+                format: "%.1f"
+                args: [ x ]
+          - lvgl.label.update:
+              id: lbl_pwr_freq
+              text:
+                format: "%.1f Hz"
+                args: [ x ]
     engine_speed:
       name: "${friendly_name} Engine Speed"
       id: sen_rpm
+      filters:
+        - delta: 1
       on_value:
         then:
           - lvgl.arc.update:
@@ -193,13 +211,14 @@ sensor:
               value: !lambda return (int)x;
           - lvgl.label.update:
               id: lbl_rpm_val
-              text: !lambda |-
-                char buf[8];
-                snprintf(buf, sizeof(buf), "%.0f", x);
-                return std::string(buf);
+              text:
+                format: "%.0f"
+                args: [ x ]
     output_load_percent:
       name: "${friendly_name} Output Load"
       id: sen_load
+      filters:
+        - delta: 0.5
       on_value:
         then:
           - lvgl.arc.update:
@@ -207,82 +226,289 @@ sensor:
               value: !lambda return (int)x;
           - lvgl.label.update:
               id: lbl_load_val
-              text: !lambda |-
-                char buf[8];
-                snprintf(buf, sizeof(buf), "%.0f", x);
-                return std::string(buf);
+              text:
+                format: "%.0f"
+                args: [ x ]
     water_temperature:
       name: "${friendly_name} Coolant Temperature"
       id: sen_water_temp
+      filters:
+        - delta: 0.5
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_wt
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.0f °C", x);
-                return std::string(buf);
+              text:
+                format: "%.0f °C"
+                args: [ x ]
     oil_pressure:
       name: "${friendly_name} Oil Pressure"
       id: sen_oil_pressure
+      filters:
+        - delta: 0.5
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_op
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.0f kPa", x);
-                return std::string(buf);
+              text:
+                format: "%.0f kPa"
+                args: [ x ]
     battery_voltage:
       name: "${friendly_name} Battery Voltage"
       id: sen_battery
+      filters:
+        - delta: 0.05
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_batt
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.1f V", x);
-                return std::string(buf);
+              text:
+                format: "%.1f V"
+                args: [ x ]
     charge_voltage:
       name: "${friendly_name} D+ Charge Voltage"
       id: sen_charge
+      filters:
+        - delta: 0.05
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_chg
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.1f V", x);
-                return std::string(buf);
+              text:
+                format: "%.1f V"
+                args: [ x ]
     engine_total_hours:
       name: "${friendly_name} Total Running Hours"
       id: sen_total_hours
+      filters:
+        - delta: 0.01
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_hours
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.0f h", x);
-                return std::string(buf);
+              text:
+                format: "%.0f h"
+                args: [ x ]
     total_start_times:
       name: "${friendly_name} Total Starts"
       id: sen_total_starts
+      filters:
+        - delta: 0.5
       on_value:
         then:
           - lvgl.label.update:
               id: lbl_starts
-              text: !lambda |-
-                char buf[16];
-                snprintf(buf, sizeof(buf), "%.0f", x);
-                return std::string(buf);
+              text:
+                format: "%.0f"
+                args: [ x ]
     total_active_power:
       name: "${friendly_name} Total Active Power"
       id: sen_power
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_total_power
+              text:
+                format: "%.1f kW"
+                args: [ x ]
     power_factor:
       name: "${friendly_name} Power Factor"
       id: sen_pf
+      filters:
+        - delta: 0.005
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_pf
+              text:
+                format: "%.2f"
+                args: [ x ]
+
+    # --- Per-Phase Voltages ---
+    gen_voltage_b:
+      name: "${friendly_name} Voltage L2"
+      id: sen_voltage_b
+      filters:
+        - delta: 0.5
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l2_volts
+              text:
+                format: "%.0f V"
+                args: [ x ]
+    gen_voltage_c:
+      name: "${friendly_name} Voltage L3"
+      id: sen_voltage_c
+      filters:
+        - delta: 0.5
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l3_volts
+              text:
+                format: "%.0f V"
+                args: [ x ]
+
+    # --- Phase Currents ---
+    phase_a_current:
+      name: "${friendly_name} Current L1"
+      id: sen_current_a
+      filters:
+        - delta: 0.1
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l1_amps
+              text:
+                format: "%.1f A"
+                args: [ x ]
+    phase_b_current:
+      name: "${friendly_name} Current L2"
+      id: sen_current_b
+      filters:
+        - delta: 0.1
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l2_amps
+              text:
+                format: "%.1f A"
+                args: [ x ]
+    phase_c_current:
+      name: "${friendly_name} Current L3"
+      id: sen_current_c
+      filters:
+        - delta: 0.1
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l3_amps
+              text:
+                format: "%.1f A"
+                args: [ x ]
+
+    # --- Per-Phase Active Power ---
+    phase_a_active_power:
+      name: "${friendly_name} Power L1"
+      id: sen_power_a
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l1_power
+              text:
+                format: "%.1f kW"
+                args: [ x ]
+    phase_b_active_power:
+      name: "${friendly_name} Power L2"
+      id: sen_power_b
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l2_power
+              text:
+                format: "%.1f kW"
+                args: [ x ]
+    phase_c_active_power:
+      name: "${friendly_name} Power L3"
+      id: sen_power_c
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_l3_power
+              text:
+                format: "%.1f kW"
+                args: [ x ]
+
+    # --- Line-Line Voltages ---
+    gen_voltage_ab:
+      name: "${friendly_name} Voltage L1-L2"
+      id: sen_vab
+      filters:
+        - delta: 0.5
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_vab
+              text:
+                format: "%.0f V"
+                args: [ x ]
+    gen_voltage_bc:
+      name: "${friendly_name} Voltage L2-L3"
+      id: sen_vbc
+      filters:
+        - delta: 0.5
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_vbc
+              text:
+                format: "%.0f V"
+                args: [ x ]
+    gen_voltage_ca:
+      name: "${friendly_name} Voltage L3-L1"
+      id: sen_vca
+      filters:
+        - delta: 0.5
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_vca
+              text:
+                format: "%.0f V"
+                args: [ x ]
+
+    # --- Reactive & Apparent Power ---
+    reactive_power:
+      name: "${friendly_name} Reactive Power"
+      id: sen_reactive
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_reactive
+              text:
+                format: "%.1f kVAR"
+                args: [ x ]
+    apparent_power:
+      name: "${friendly_name} Apparent Power"
+      id: sen_apparent
+      filters:
+        - delta: 0.05
+      on_value:
+        then:
+          - lvgl.label.update:
+              id: lbl_apparent
+              text:
+                format: "%.1f kVA"
+                args: [ x ]
+
+    # --- Engine Running Status ---
+    engine_running_status:
+      name: "${friendly_name} Engine Status"
+      id: sen_engine_state
+      on_value:
+        then:
+          - lambda: |-
+              // Protocol Table 14: 0=Standby, 1-8 start sequence, 9=Running,
+              // 10-13 stop sequence, 14=Stop Fail
+              int idx = (int)x;
+              lv_label_set_text(id(lbl_engine_state),
+                  smartgen_hsc941::SmartgenHSC941::engine_state_text(idx));
+              uint32_t color = idx == 9 ? 0x22c55e
+                             : idx == 14 ? 0xef4444
+                             : idx == 0 ? 0x6b7394
+                             : 0xf59e0b;
+              lv_obj_set_style_text_color(id(lbl_engine_state), lv_color_hex(color), 0);
 
 # ============================================================
 #  Binary Sensors (platform: smartgen_hsc941)
@@ -363,16 +589,84 @@ binary_sensor:
                     id: add_event
                     message: "SHUTDOWN cleared"
 
+    # --- Generator Load Status ---
+    gen_on_load:
+      name: "${friendly_name} Gen On Load"
+      id: bs_gen_on_load
+      on_state:
+        then:
+          - if:
+              condition:
+                binary_sensor.is_on: bs_gen_on_load
+              then:
+                - lvgl.widget.update:
+                    id: lv_btn_xfer_on
+                    border_width: 2
+                    border_color: 0xFFFFFF
+                - lvgl.widget.update:
+                    id: lv_btn_xfer_off
+                    border_width: 0
+              else:
+                - lvgl.widget.update:
+                    id: lv_btn_xfer_on
+                    border_width: 0
+                - lvgl.widget.update:
+                    id: lv_btn_xfer_off
+                    border_width: 2
+                    border_color: 0xFFFFFF
+
     # --- Operating Modes ---
     in_auto_mode:
       name: "${friendly_name} Auto Mode"
       id: bs_auto
+      on_state:
+        then:
+          - if:
+              condition:
+                binary_sensor.is_on: bs_auto
+              then:
+                - lvgl.widget.update:
+                    id: lv_btn_auto
+                    border_width: 2
+                    border_color: 0xFFFFFF
+              else:
+                - lvgl.widget.update:
+                    id: lv_btn_auto
+                    border_width: 0
     in_manual_mode:
       name: "${friendly_name} Manual Mode"
       id: bs_manual
+      on_state:
+        then:
+          - if:
+              condition:
+                binary_sensor.is_on: bs_manual
+              then:
+                - lvgl.widget.update:
+                    id: lv_btn_manual
+                    border_width: 2
+                    border_color: 0xFFFFFF
+              else:
+                - lvgl.widget.update:
+                    id: lv_btn_manual
+                    border_width: 0
     in_stop_mode:
       name: "${friendly_name} Stop Mode"
       id: bs_stop
+      on_state:
+        then:
+          - if:
+              condition:
+                binary_sensor.is_on: bs_stop
+              then:
+                - lvgl.widget.update:
+                    id: lv_btn_stop
+                    border_width: 2
+                    border_color: 0xFFFFFF
+              else:
+                - lvgl.widget.update:
+                    id: lv_btn_stop
+                    border_width: 0
 
     # --- Emergency ---
     emergency_stop:
@@ -456,7 +750,6 @@ globals:
   - id: event_log
     type: 'std::vector<std::string>'
     restore_value: no
-    initial_value: '{}'
 
 # ============================================================
 #  Scripts
@@ -568,11 +861,11 @@ lvgl:
                 width: SIZE_CONTENT
                 height: SIZE_CONTENT
                 bg_opa: TRANSP
-                pad_column: 6
                 layout:
                   type: FLEX
                   flex_flow: ROW
                   flex_align_cross: CENTER
+                  pad_column: 6
                 widgets:
                   - label:
                       id: lbl_conn_badge
@@ -604,8 +897,9 @@ lvgl:
             tab_style:
               text_font: montserrat_14
               text_color: 0x6b7394
-            tab_selected_style:
-              text_color: 0x3b82f6
+              items:
+                checked:
+                  text_color: 0x3b82f6
             tabs:
               - name: "Monitor"
                 id: tab_monitor
@@ -822,6 +1116,24 @@ lvgl:
                               - label:
                                   styles: style_card_header
                                   text: "ENGINE"
+                              # Engine State row
+                              - obj:
+                                  height: 22
+                                  width: 100%
+                                  bg_opa: TRANSP
+                                  layout:
+                                    type: FLEX
+                                    flex_flow: ROW
+                                    flex_align_main: SPACE_BETWEEN
+                                    flex_align_cross: CENTER
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "State"
+                                    - label:
+                                        id: lbl_engine_state
+                                        styles: style_label_row_val
+                                        text: "---"
                               # Water Temp row
                               - obj:
                                   height: 22
@@ -1017,16 +1329,286 @@ lvgl:
                                   text_font: montserrat_18
                                   align: CENTER
                                   pad_top: 20
+              - name: "Power"
+                id: tab_power
+                bg_color: 0x0c0e14
+                bg_opa: COVER
+                pad_all: 8
+                widgets:
+                  # ---- Per-Phase Cards Row ----
+                  - obj:
+                      width: 100%
+                      height: 240
+                      bg_opa: TRANSP
+                      layout:
+                        type: FLEX
+                        flex_flow: ROW
+                        flex_align_main: SPACE_EVENLY
+                        pad_column: 8
+                      widgets:
+                        # -- L1 (Phase A) --
+                        - obj:
+                            styles: style_card
+                            flex_grow: 1
+                            height: 230
+                            layout:
+                              type: FLEX
+                              flex_flow: COLUMN
+                              flex_align_cross: STRETCH
+                            widgets:
+                              - label:
+                                  styles: style_card_header
+                                  text: "L1 (Phase A)"
+                              - obj: &kv_row
+                                  height: 22
+                                  width: 100%
+                                  bg_opa: TRANSP
+                                  layout:
+                                    type: FLEX
+                                    flex_flow: ROW
+                                    flex_align_main: SPACE_BETWEEN
+                                    flex_align_cross: CENTER
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Voltage"
+                                    - label:
+                                        id: lbl_l1_volts
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Current"
+                                    - label:
+                                        id: lbl_l1_amps
+                                        styles: style_label_row_val
+                                        text: "-- A"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Power"
+                                    - label:
+                                        id: lbl_l1_power
+                                        styles: style_label_row_val
+                                        text: "-- kW"
+                        # -- L2 (Phase B) --
+                        - obj:
+                            styles: style_card
+                            flex_grow: 1
+                            height: 230
+                            layout:
+                              type: FLEX
+                              flex_flow: COLUMN
+                              flex_align_cross: STRETCH
+                            widgets:
+                              - label:
+                                  styles: style_card_header
+                                  text: "L2 (Phase B)"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Voltage"
+                                    - label:
+                                        id: lbl_l2_volts
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Current"
+                                    - label:
+                                        id: lbl_l2_amps
+                                        styles: style_label_row_val
+                                        text: "-- A"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Power"
+                                    - label:
+                                        id: lbl_l2_power
+                                        styles: style_label_row_val
+                                        text: "-- kW"
+                        # -- L3 (Phase C) --
+                        - obj:
+                            styles: style_card
+                            flex_grow: 1
+                            height: 230
+                            layout:
+                              type: FLEX
+                              flex_flow: COLUMN
+                              flex_align_cross: STRETCH
+                            widgets:
+                              - label:
+                                  styles: style_card_header
+                                  text: "L3 (Phase C)"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Voltage"
+                                    - label:
+                                        id: lbl_l3_volts
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Current"
+                                    - label:
+                                        id: lbl_l3_amps
+                                        styles: style_label_row_val
+                                        text: "-- A"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Power"
+                                    - label:
+                                        id: lbl_l3_power
+                                        styles: style_label_row_val
+                                        text: "-- kW"
+                  # ---- Bottom Row: Line-Line + Summary ----
+                  - obj:
+                      width: 100%
+                      height: 230
+                      bg_opa: TRANSP
+                      layout:
+                        type: FLEX
+                        flex_flow: ROW
+                        flex_align_main: START
+                        pad_column: 8
+                      widgets:
+                        # -- Line-Line Voltages Card --
+                        - obj:
+                            styles: style_card
+                            flex_grow: 1
+                            height: 220
+                            layout:
+                              type: FLEX
+                              flex_flow: COLUMN
+                              flex_align_cross: STRETCH
+                            widgets:
+                              - label:
+                                  styles: style_card_header
+                                  text: "LINE-LINE"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "L1-L2"
+                                    - label:
+                                        id: lbl_vab
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "L2-L3"
+                                    - label:
+                                        id: lbl_vbc
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "L3-L1"
+                                    - label:
+                                        id: lbl_vca
+                                        styles: style_label_row_val
+                                        text: "-- V"
+                        # -- Power Summary Card --
+                        - obj:
+                            styles: style_card
+                            flex_grow: 1
+                            height: 220
+                            layout:
+                              type: FLEX
+                              flex_flow: COLUMN
+                              flex_align_cross: STRETCH
+                            widgets:
+                              - label:
+                                  styles: style_card_header
+                                  text: "TOTALS"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Active"
+                                    - label:
+                                        id: lbl_total_power
+                                        styles: style_label_row_val
+                                        text: "-- kW"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Reactive"
+                                    - label:
+                                        id: lbl_reactive
+                                        styles: style_label_row_val
+                                        text: "-- kVAR"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Apparent"
+                                    - label:
+                                        id: lbl_apparent
+                                        styles: style_label_row_val
+                                        text: "-- kVA"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Power Factor"
+                                    - label:
+                                        id: lbl_pf
+                                        styles: style_label_row_val
+                                        text: "--"
+                              - obj:
+                                  <<: *kv_row
+                                  widgets:
+                                    - label:
+                                        styles: style_label_row_key
+                                        text: "Frequency"
+                                    - label:
+                                        id: lbl_pwr_freq
+                                        styles: style_label_row_val
+                                        text: "-- Hz"
               - name: "Controls"
                 id: tab_controls
                 bg_color: 0x0c0e14
                 bg_opa: COVER
+                pad_all: 16
                 layout:
                   type: FLEX
                   flex_flow: COLUMN
                   flex_align_cross: CENTER
-                pad_all: 16
-                pad_row: 16
+                  pad_row: 16
                 widgets:
                   # ---- ENGINE Section ----
                   - label:
@@ -1037,10 +1619,10 @@ lvgl:
                       width: 500
                       height: 80
                       bg_opa: TRANSP
-                      pad_column: 12
                       layout:
                         type: FLEX
                         flex_flow: ROW
+                        pad_column: 12
                       widgets:
                         - button:
                             id: lv_btn_start
@@ -1081,10 +1663,10 @@ lvgl:
                       width: 500
                       height: 80
                       bg_opa: TRANSP
-                      pad_column: 12
                       layout:
                         type: FLEX
                         flex_flow: ROW
+                        pad_column: 12
                       widgets:
                         - button:
                             id: lv_btn_auto
@@ -1125,10 +1707,10 @@ lvgl:
                       width: 500
                       height: 80
                       bg_opa: TRANSP
-                      pad_column: 12
                       layout:
                         type: FLEX
                         flex_flow: ROW
+                        pad_column: 12
                       widgets:
                         - button:
                             id: lv_btn_xfer_on
