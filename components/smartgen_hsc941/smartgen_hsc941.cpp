@@ -23,13 +23,23 @@ static const uint32_t RESPONSE_TIMEOUT_MS = 500;
 static const uint32_t INTER_FRAME_DELAY_MS = 5;
 static const uint32_t TX_SETTLE_US = 200;
 
+// Async coil-write queue: main-loop callers enqueue these; the poll task drains
+// them and performs the (blocking) write off the main loop.
+struct CoilWriteCmd {
+  uint16_t coil_address;
+  bool value;
+};
+static const UBaseType_t COIL_WRITE_QUEUE_LEN = 8;
+
 // ============================================================
 //  SmartgenButton implementation
 // ============================================================
 void SmartgenButton::press_action() {
   if (this->parent_ != nullptr) {
-    ESP_LOGI(TAG, "Button pressed: writing coil %u = ON", this->coil_address_);
-    this->parent_->write_coil(this->coil_address_, true);
+    // Button presses run on the main loop — queue the write so it goes out on
+    // the background poll task instead of stalling the loop for up to ~2.5 s.
+    ESP_LOGI(TAG, "Button pressed: queuing coil %u = ON", this->coil_address_);
+    this->parent_->queue_coil_write(this->coil_address_, true);
   }
 }
 
@@ -103,7 +113,7 @@ void SmartgenHSC941::init_uart_() {
   err = uart_set_pin(this->uart_port_, this->tx_pin_, this->rx_pin_,
                      UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
+    ESP_LOGE(TAG, "uart_set_pin failed: %s", esp_err_to_name(err));
     this->mark_failed();
     return;
   }
@@ -160,6 +170,12 @@ void SmartgenHSC941::setup() {
     ESP_LOGE(TAG, "Failed to create bus mutex");
     this->mark_failed();
     return;
+  }
+
+  // Queue for async coil writes drained by the poll task (see queue_coil_write)
+  this->coil_write_queue_ = xQueueCreate(COIL_WRITE_QUEUE_LEN, sizeof(CoilWriteCmd));
+  if (!this->coil_write_queue_) {
+    ESP_LOGW(TAG, "Failed to create coil write queue — writes will run synchronously");
   }
 
   // Create background polling task (runs Modbus I/O off the main loop)
@@ -268,6 +284,21 @@ bool SmartgenHSC941::send_and_receive_locked_(uint8_t *request, size_t req_len,
     } else {
       vTaskDelay(pdMS_TO_TICKS(1));
     }
+
+    // Detect a Modbus exception response early. An exception PDU is 5 bytes
+    // (addr, function|0x80, exception code, CRC16) and never reaches
+    // expected_len, so without this check the loop stalls until the full
+    // response timeout. Valid function codes never set the 0x80 bit.
+    if (total_read >= 5 && (response[1] & 0x80)) {
+      uint16_t received_crc = (uint16_t)(response[4] << 8) | response[3];
+      uint16_t calculated_crc = crc16_(response, 3);
+      if (received_crc == calculated_crc) {
+        ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X",
+                 response[1], response[2]);
+        *resp_len = total_read;
+        return false;
+      }
+    }
   }
 
   *resp_len = total_read;
@@ -323,9 +354,16 @@ bool SmartgenHSC941::read_coils_(uint16_t start_address, uint16_t quantity,
     return false;
   }
 
+  // Validate the device-reported byte count against what we requested before
+  // copying — response[2] is device-controlled and must not overrun coil_data.
+  if (response[2] != byte_count) {
+    ESP_LOGW(TAG, "Coil byte count mismatch: expected %u, got %u", byte_count, response[2]);
+    return false;
+  }
+
   // Copy coil data
-  *data_len = response[2];
-  memcpy(coil_data, &response[3], *data_len);
+  *data_len = byte_count;
+  memcpy(coil_data, &response[3], byte_count);
 
   return true;
 }
@@ -360,6 +398,15 @@ bool SmartgenHSC941::read_holding_registers_(uint16_t start_address, uint16_t qu
     return false;
   }
 
+  // Validate the device-reported byte count against what we requested before
+  // parsing — response[2] is device-controlled and gates how far we read into
+  // the response buffer / write into reg_data.
+  uint8_t byte_count = quantity * 2;
+  if (response[2] != byte_count) {
+    ESP_LOGW(TAG, "Register byte count mismatch: expected %u, got %u", byte_count, response[2]);
+    return false;
+  }
+
   // Parse register data (big-endian)
   for (uint16_t i = 0; i < quantity; i++) {
     reg_data[i] = ((uint16_t) response[3 + i * 2] << 8) | response[3 + i * 2 + 1];
@@ -377,8 +424,9 @@ bool SmartgenHSC941::write_coil(uint16_t coil_address, bool value) {
   request[1] = FC_WRITE_SINGLE_COIL;
   request[2] = (coil_address >> 8) & 0xFF;
   request[3] = coil_address & 0xFF;
+  // Modbus FC05 output value: 0xFF00 = ON, 0x0000 = OFF
   request[4] = value ? 0xFF : 0x00;
-  request[5] = value ? 0xFF : 0x00;
+  request[5] = 0x00;
   uint16_t crc = crc16_(request, 6);
   request[6] = crc & 0xFF;
   request[7] = (crc >> 8) & 0xFF;
@@ -809,10 +857,49 @@ void SmartgenHSC941::process_register_data_(const uint16_t *data,
 void SmartgenHSC941::poll_task_func_(void *arg) {
   auto *self = static_cast<SmartgenHSC941 *>(arg);
   for (;;) {
-    // Wait until update() signals us
+    // Wait until update() or queue_coil_write() signals us. A notification may
+    // mean "time to poll" or "a coil write was queued" — clearing the count
+    // (pdTRUE) collapses several notifications into one wake, but that loses no
+    // work because on every wake we both drain all queued writes and run a
+    // poll. An extra poll right after a command harmlessly refreshes the state
+    // the command just changed.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    self->drain_coil_write_queue_();
     self->do_poll_();
     self->poll_data_ready_ = true;
+  }
+}
+
+// ============================================================
+//  Async coil-write queue (drained by poll task, off the main loop)
+// ============================================================
+void SmartgenHSC941::queue_coil_write(uint16_t coil_address, bool value) {
+  // No background task (synchronous fallback) — write inline, same as before.
+  if (this->poll_task_ == nullptr || this->coil_write_queue_ == nullptr) {
+    this->write_coil(coil_address, value);
+    return;
+  }
+
+  CoilWriteCmd cmd{coil_address, value};
+  if (xQueueSend(this->coil_write_queue_, &cmd, 0) != pdTRUE) {
+    ESP_LOGW(TAG, "Coil write queue full — dropping write to coil %u", coil_address);
+    return;
+  }
+
+  // Wake the poll task so the write goes out promptly rather than waiting for
+  // the next scheduled poll.
+  xTaskNotifyGive(this->poll_task_);
+}
+
+void SmartgenHSC941::drain_coil_write_queue_() {
+  if (this->coil_write_queue_ == nullptr)
+    return;
+
+  // Perform every queued write from task context. write_coil() already logs
+  // each result at INFO (success) / WARN (failure).
+  CoilWriteCmd cmd;
+  while (xQueueReceive(this->coil_write_queue_, &cmd, 0) == pdTRUE) {
+    this->write_coil(cmd.coil_address, cmd.value);
   }
 }
 
@@ -930,6 +1017,20 @@ static void json_append_bs(std::string &out, const char *key, binary_sensor::Bin
   out += key;
   out += "\":";
   out += s->state ? "true" : "false";
+}
+
+// ============================================================
+//  Engine running status names — protocol Table 14 (register 0034 / 0x0022)
+// ============================================================
+const char *SmartgenHSC941::engine_state_text(int state) {
+  static const char *const STATES[] = {
+      "Standby",     "Preheat", "Fuel Output",  "Crank",   "Crank Rest",
+      "Safety On",   "Start Idle", "Warming Up", "Wait On-load", "Running",
+      "Cooling",     "Stop Idle", "ETS",        "Wait Stop", "Stop Fail",
+  };
+  if (state < 0 || state >= (int) (sizeof(STATES) / sizeof(STATES[0])))
+    return "Unknown";
+  return STATES[state];
 }
 
 void SmartgenHSC941::build_sensors_json(std::string &out) {

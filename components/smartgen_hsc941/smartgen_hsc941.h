@@ -6,6 +6,8 @@
 #include "esphome/components/button/button.h"
 #include <driver/uart.h>
 #include <driver/gpio.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <string>
 
 namespace esphome {
@@ -47,7 +49,16 @@ class SmartgenHSC941 : public PollingComponent {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   // Remote control - write coil (function code 05H)
+  // Blocking: acquires the bus mutex (up to 2 s) and runs a full transaction
+  // (~500 ms). Safe to call from the HTTP task where the caller needs the
+  // result. Do NOT call from the main loop — use queue_coil_write() instead.
   bool write_coil(uint16_t coil_address, bool value);
+
+  // Non-blocking coil write for main-loop callers (buttons, display touch,
+  // exercise scheduler). Enqueues the write and wakes the background poll task
+  // to perform it; drops the write with a warning if the queue is full. Falls
+  // back to a direct blocking write_coil() when no poll task exists.
+  void queue_coil_write(uint16_t coil_address, bool value);
 
   // JSON status builder for web UI companion component
   void build_sensors_json(std::string &output);
@@ -60,6 +71,10 @@ class SmartgenHSC941 : public PollingComponent {
 
   // Communication health
   bool is_connected() const { return this->comm_failures_ < MAX_FAILURES; }
+
+  // Engine running status register (0x0022) → display name, per protocol
+  // Table 14 (docs/HSC941_Protocol_en.pdf). Returns "Unknown" for out-of-range.
+  static const char *engine_state_text(int state);
 
   // Engine state accessors (for exercise scheduler / companion components)
   float get_engine_rpm() const {
@@ -288,6 +303,10 @@ class SmartgenHSC941 : public PollingComponent {
   static void poll_task_func_(void *arg);
   void do_poll_();
   void process_poll_results_();
+
+  // Async coil-write queue drained by the poll task (see queue_coil_write)
+  QueueHandle_t coil_write_queue_{nullptr};
+  void drain_coil_write_queue_();
 
   // ===== SENSOR POINTERS =====
   sensor::Sensor *gen_voltage_a_sensor_{nullptr};
