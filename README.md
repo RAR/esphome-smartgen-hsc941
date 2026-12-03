@@ -1,6 +1,6 @@
 # ESPHome SmartGen HSC941 Component
 
-An [ESPHome](https://esphome.io/) external component for the **SmartGen HSC941** generator controller. Communicates over **Modbus RTU / RS485** using a custom implementation built directly on the ESP-IDF UART driver — no dependency on the ESPHome `modbus` component.
+An [ESPHome](https://esphome.io/) external component for the **SmartGen HSC941** generator controller. Communicates over **Modbus RTU / RS485** using a custom implementation built directly on the ESP-IDF UART driver — no dependency on the ESPHome `modbus` component. It can also reach the controller over the network through a **Modbus TCP gateway or proxy** instead of a local RS485 port.
 
 ## Features
 
@@ -9,6 +9,8 @@ An [ESPHome](https://esphome.io/) external component for the **SmartGen HSC941**
 - **Custom Modbus RTU** implementation using ESP-IDF `driver/uart.h` — avoids known reliability issues with the built-in ESPHome modbus stack
 - **ESP32-S3** with built-in RS485 transceiver support
 - Optional flow control pin for RS485 DE/RE direction control
+- **Modbus TCP / RTU-over-TCP** transport for boards with no RS485 port, or to share the bus through a gateway or proxy
+- Optional on-device **LVGL touch display** component (`smartgen_hsc941_display`, ESP32-P4)
 - Auto-detects communication failures and reports status in Home Assistant
 
 ## Screenshots
@@ -24,8 +26,8 @@ An [ESPHome](https://esphome.io/) external component for the **SmartGen HSC941**
 ## Supported Hardware
 
 - **Controller:** SmartGen HSC941 (firmware V1.0+)
-- **MCU:** ESP32-S3 (ESP-IDF framework)
-- **Interface:** RS485 (half-duplex, 9600 baud, 8N1)
+- **MCU:** ESP32-S3 or ESP32-P4 (ESP-IDF framework)
+- **Interface:** RS485 (half-duplex, 9600 baud, 8N1), or TCP to a Modbus gateway/proxy
 
 ### Recommended Board
 
@@ -160,7 +162,7 @@ smartgen_hsc941_web:
 
 ### Usage
 
-Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-refreshes every 3 seconds.
+Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-refreshes every 2.5 seconds.
 
 ### API Endpoints
 
@@ -200,13 +202,41 @@ smartgen_hsc941:
 
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `address` | No | `1` | Modbus slave address of the HSC941 |
-| `baud_rate` | No | `9600` | Serial baud rate (must match controller) |
+| `address` | No | `1` | Modbus slave address (unit ID) of the HSC941 |
+| `update_interval` | No | `5s` | How often to poll the controller |
+| **RS485 (UART)** | | | |
 | `tx_pin` | **Yes** | — | GPIO pin for RS485 TX |
 | `rx_pin` | **Yes** | — | GPIO pin for RS485 RX |
+| `baud_rate` | No | `9600` | Serial baud rate (must match controller) |
 | `flow_control_pin` | No | — | GPIO pin for RS485 DE/RE direction control |
+| `rs485_hw_mode` | No | `false` | Use the UART's RS485 half-duplex mode and pull up RX. Needed on boards whose transceiver switches direction automatically (e.g. Waveshare ESP32-P4 panels) |
 | `uart_num` | No | `1` | ESP32 UART peripheral number (0, 1, or 2) |
-| `update_interval` | No | `5s` | How often to poll the controller |
+| **TCP gateway** | | | |
+| `host` | **Yes** | — | IP address or hostname of the Modbus gateway/proxy. Replaces all the UART options |
+| `port` | No | `502` | TCP port of the gateway |
+| `protocol` | No | `tcp` | `tcp` = Modbus TCP (MBAP header, no CRC). `rtu_over_tcp` = raw Modbus RTU frames with CRC, for transparent serial-to-TCP bridges |
+
+Use either the UART options or `host` — not both.
+
+#### Connecting through a Modbus TCP gateway
+
+Instead of wiring RS485 to the ESP32, the hub can talk to a Modbus TCP gateway or proxy that has the HSC941 on its serial side:
+
+```yaml
+smartgen_hsc941:
+  id: genset
+  address: 1              # Unit ID the gateway maps to the HSC941
+  host: 192.168.1.50      # Gateway / proxy address
+  port: 502               # Default: 502
+  protocol: tcp           # tcp (default) or rtu_over_tcp
+  update_interval: 5s
+```
+
+- Everything else — sensors, binary sensors, buttons, the web dashboard and the display — works unchanged.
+- Pick `protocol` to match what the gateway speaks on its TCP side. Most gateways and proxies (and anything listening on port 502) speak Modbus TCP. A plain serial-to-Ethernet bridge in "transparent"/"raw" mode needs `rtu_over_tcp`.
+- The connection is opened once the network is up, kept open between polls, and re-opened automatically if it drops. A response is given 1.5 s (the gateway's own serial timeout has to fit inside that).
+- Prefer an IP address for `host`; `.local` (mDNS) names are not resolved.
+- Only one master may talk on the RS485 bus at a time. If something else is already wired to the HSC941, put both behind a proxy that serialises requests rather than adding a second RS485 master.
 
 ### Sensors (Holding Registers — Function Code 03H)
 
@@ -420,7 +450,7 @@ sensor:
 | 9 | Normal Running | Engine running normally |
 | 10 | Cooling | Cool-down period before stop |
 | 11 | Stop Idle | Low-idle before shutdown |
-| 12 | ETS | Emergency trip sequence |
+| 12 | ETS | Energize-to-stop solenoid hold |
 | 13 | Wait for Stop | Waiting for engine to stop |
 | 14 | Stop Failure | Engine failed to stop |
 
@@ -674,7 +704,7 @@ button:
 | `gen_switch_on` | 0006 | Close generator breaker |
 | `fault_reset` | 0007 | Reset active faults |
 
-> **Note:** Remote commands are activated by writing `0xFFFF` to the coil address (per the HSC941 protocol). Each button press sends a single write command.
+> **Note:** Remote commands are sent as a standard Modbus FC05 "coil ON" write (value `0xFF00`). The protocol manual's text says `FFFFH`, but the CRC in its own example frame only matches `FF00`. Each button press sends a single write command. `fault_reset` (coil 7) is not listed in the protocol manual's remote-control table.
 
 ## Wiring
 
@@ -696,7 +726,7 @@ GPIO18 (RX) ───── RO
 
 ## Communication Details
 
-- **Protocol:** Modbus RTU
+- **Protocol:** Modbus RTU (or Modbus TCP / RTU-over-TCP via a gateway)
 - **Default baud rate:** 9600
 - **Frame format:** 8 data bits, no parity, 1 stop bit (8N1)
 - **Error checking:** CRC-16 (polynomial 0xA001)

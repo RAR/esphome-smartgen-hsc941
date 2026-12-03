@@ -146,8 +146,12 @@ smartgen_hsc941:
   id: genset
   address: 1
   baud_rate: 9600
-  tx_pin: GPIO26
-  rx_pin: GPIO27
+  # Waveshare labels these from the transceiver's side (TXD=26, RXD=27); the
+  # UART mapping is the other way round, and the auto-direction transceiver
+  # needs hardware RS485 mode (which also pulls up RX).
+  tx_pin: GPIO27
+  rx_pin: GPIO26
+  rs485_hw_mode: true
   uart_num: 1
   update_interval: 5s
 

@@ -1,5 +1,6 @@
 # SmartGen HSC941 Generator Controller - ESPHome Configuration
-# Uses custom Modbus RTU implementation over RS485 (no ESPHome modbus dependency)
+# Uses custom Modbus RTU implementation over RS485 (no ESPHome modbus dependency),
+# or Modbus TCP to a gateway - see the commented alternative under the hub block.
 #
 # Adjust pins, address, and which sensors you need for your setup.
 # You can remove any sensor/binary_sensor/button you don't need.
@@ -59,6 +60,17 @@ smartgen_hsc941:
   # flow_control_pin: GPIO8     # Uncomment if your RS485 transceiver needs DE/RE control
   uart_num: 1                   # ESP32 UART number (0-2, default: 1)
   update_interval: 5s           # How often to poll the controller
+
+# Alternative: reach the controller through a Modbus TCP gateway / proxy instead
+# of a local RS485 port. Replace the block above with:
+#
+# smartgen_hsc941:
+#   id: genset
+#   address: 1                  # Unit ID the gateway maps to the HSC941
+#   host: 192.168.1.50          # Gateway / proxy IP address
+#   port: 502                   # Default: 502
+#   protocol: tcp               # tcp (Modbus TCP, default) or rtu_over_tcp
+#   update_interval: 5s
 
 # ============================================================
 #  Analog Sensors (Function Code 03H - Holding Registers)
