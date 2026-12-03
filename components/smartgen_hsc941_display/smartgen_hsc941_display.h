@@ -49,6 +49,8 @@ class SmartgenHSC941Display : public Component {
   static const uint32_t UPDATE_INTERVAL_MS = 1000;
   uint8_t prev_alarm_state_{0xFF};  // force first update
   size_t prev_event_count_{0};
+  time_t prev_event_ts_{0};
+  size_t prev_event_hash_{0};
 };
 
 }  // namespace smartgen_hsc941_display

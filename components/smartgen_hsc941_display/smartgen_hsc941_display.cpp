@@ -3,11 +3,19 @@
 #include "esphome/core/hal.h"
 #include <cstdio>
 #include <cmath>
+#include <ctime>
+#include <functional>
+#include <string>
 
 namespace esphome {
 namespace smartgen_hsc941_display {
 
 static const char *const TAG = "smartgen_hsc941_display";
+
+// True when the sensor exists and holds a real reading. The hub publishes NaN
+// for the controller's "no data" sentinels, which would print as "nan" and is
+// undefined behaviour when cast to int for an arc.
+static inline bool has_value(sensor::Sensor *s) { return s != nullptr && s->has_state() && !std::isnan(s->state); }
 
 // Static hub pointer for C button callbacks
 static smartgen_hsc941::SmartgenHSC941 *s_hub = nullptr;
@@ -105,7 +113,7 @@ void SmartgenHSC941Display::update_gauges_() {
     return;
 
   auto *vs = this->hub_->get_gen_voltage_a_sensor();
-  if (vs && vs->has_state()) {
+  if (has_value(vs)) {
     lv_arc_set_value(objects.voltage_guage, (int) vs->state);
     char buf[8];
     snprintf(buf, sizeof(buf), "%.1f", vs->state);
@@ -113,15 +121,15 @@ void SmartgenHSC941Display::update_gauges_() {
   }
 
   auto *fs = this->hub_->get_gen_frequency_sensor();
-  if (fs && fs->has_state()) {
-    lv_arc_set_value(objects.hz_guage, (int)(fs->state * 10));
+  if (has_value(fs)) {
+    lv_arc_set_value(objects.hz_guage, (int) lroundf(fs->state));  // arc range is 45-65 Hz
     char buf[8];
     snprintf(buf, sizeof(buf), "%.1f", fs->state);
     lv_label_set_text(objects.hz_guage_label, buf);
   }
 
   auto *rs = this->hub_->get_engine_speed_sensor();
-  if (rs && rs->has_state()) {
+  if (has_value(rs)) {
     lv_arc_set_value(objects.rpm_guage, (int) rs->state);
     char buf[8];
     snprintf(buf, sizeof(buf), "%.0f", rs->state);
@@ -129,7 +137,7 @@ void SmartgenHSC941Display::update_gauges_() {
   }
 
   auto *ls = this->hub_->get_output_load_percent_sensor();
-  if (ls && ls->has_state()) {
+  if (has_value(ls)) {
     lv_arc_set_value(objects.load_guage, (int) ls->state);
     char buf[8];
     snprintf(buf, sizeof(buf), "%.0f", ls->state);
@@ -149,7 +157,7 @@ void SmartgenHSC941Display::update_gauges_() {
   }
 #endif
 
-  if (fuel_src && fuel_src->has_state() && tank_size > 0) {
+  if (has_value(fuel_src) && tank_size > 0) {
     float pct = fuel_src->state;
     float remaining = pct * tank_size / 100.0f;
     lv_arc_set_value(objects.fuel_guage, (int) remaining);
@@ -182,37 +190,37 @@ void SmartgenHSC941Display::update_engine_data_() {
   char buf[16];
 
   auto *wt = this->hub_->get_water_temp_sensor();
-  if (wt && wt->has_state()) {
+  if (has_value(wt)) {
     snprintf(buf, sizeof(buf), "%.0f °C", wt->state);
     lv_label_set_text(objects.water_temp_label, buf);
   }
 
   auto *op = this->hub_->get_oil_pressure_sensor();
-  if (op && op->has_state()) {
+  if (has_value(op)) {
     snprintf(buf, sizeof(buf), "%.0f kPa", op->state);
     lv_label_set_text(objects.oil_pressure_label, buf);
   }
 
   auto *bv = this->hub_->get_battery_voltage_sensor();
-  if (bv && bv->has_state()) {
+  if (has_value(bv)) {
     snprintf(buf, sizeof(buf), "%.1f V", bv->state);
     lv_label_set_text(objects.battery_voltage_label, buf);
   }
 
   auto *cv = this->hub_->get_charge_voltage_sensor();
-  if (cv && cv->has_state()) {
+  if (has_value(cv)) {
     snprintf(buf, sizeof(buf), "%.1f V", cv->state);
     lv_label_set_text(objects.charge_voltage_label, buf);
   }
 
   auto *aux = this->hub_->get_aux_sensor_1();
-  if (aux && aux->has_state()) {
+  if (has_value(aux)) {
     snprintf(buf, sizeof(buf), "%.1f", aux->state);
     lv_label_set_text(objects.aux_sensor_label, buf);
   }
 
   auto *es = this->hub_->get_engine_running_status_sensor();
-  if (es && es->has_state()) {
+  if (has_value(es)) {
     lv_label_set_text(objects.engine_state_label,
                       smartgen_hsc941::SmartgenHSC941::engine_state_text((int) es->state));
   }
@@ -273,15 +281,15 @@ void SmartgenHSC941Display::update_power_tab_() {
 
   // L1 panel — voltage, current + power
   auto *va = this->hub_->get_gen_voltage_a_sensor();
-  if (va && va->has_state()) {
+  if (has_value(va)) {
     snprintf(buf, sizeof(buf), "%.1f V", va->state);
     lv_label_set_text(objects.l1_volts_label, buf);
   }
   auto *ia = this->hub_->get_phase_a_current_sensor();
   auto *pa = this->hub_->get_phase_a_active_power_sensor();
   {
-    float amps = (ia && ia->has_state()) ? ia->state : 0;
-    float kw = (pa && pa->has_state()) ? pa->state : 0;
+    float amps = (has_value(ia)) ? ia->state : 0;
+    float kw = (has_value(pa)) ? pa->state : 0;
     snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
     lv_label_set_text(objects.l1_amp_watt_label, buf);
   }
@@ -307,69 +315,84 @@ void SmartgenHSC941Display::update_power_tab_() {
 
   // L2 panel
   auto *vb = this->hub_->get_gen_voltage_b_sensor();
-  if (vb && vb->has_state()) {
+  if (has_value(vb)) {
     snprintf(buf, sizeof(buf), "%.1f V", vb->state);
     lv_label_set_text(objects.l2_volts_label, buf);
   }
   {
     auto *ib = this->hub_->get_phase_b_current_sensor();
     auto *pb = this->hub_->get_phase_b_active_power_sensor();
-    float amps = (ib && ib->has_state()) ? ib->state : 0;
-    float kw = (pb && pb->has_state()) ? pb->state : 0;
+    float amps = (has_value(ib)) ? ib->state : 0;
+    float kw = (has_value(pb)) ? pb->state : 0;
     snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
     lv_label_set_text(objects.l2_amp_watt_label, buf);
   }
 
+  // L3 panel (3-phase only)
+  if (!single) {
+    auto *vc = this->hub_->get_gen_voltage_c_sensor();
+    if (has_value(vc)) {
+      snprintf(buf, sizeof(buf), "%.1f V", vc->state);
+      lv_label_set_text(objects.l3_volt_label, buf);
+    }
+    auto *ic = this->hub_->get_phase_c_current_sensor();
+    auto *pc = this->hub_->get_phase_c_active_power_sensor();
+    float amps = has_value(ic) ? ic->state : 0;
+    float kw = has_value(pc) ? pc->state : 0;
+    snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
+    lv_label_set_text(objects.l3_amp_watt_label, buf);
+  }
+
   // Line-line voltages
   auto *vab = this->hub_->get_gen_voltage_ab_sensor();
-  if (vab && vab->has_state()) {
+  if (has_value(vab)) {
     snprintf(buf, sizeof(buf), "%.0f V", vab->state);
     lv_label_set_text(objects.l1_l2_label, buf);
   }
   if (!single) {
     auto *vbc = this->hub_->get_gen_voltage_bc_sensor();
-    if (vbc && vbc->has_state()) {
+    if (has_value(vbc)) {
       snprintf(buf, sizeof(buf), "%.0f V", vbc->state);
-      lv_label_set_text(objects.l1_l3_label, buf);
+      lv_label_set_text(objects.l2_l3_label, buf);  // UBC = L2-L3
     }
     auto *vca = this->hub_->get_gen_voltage_ca_sensor();
-    if (vca && vca->has_state()) {
+    if (has_value(vca)) {
       snprintf(buf, sizeof(buf), "%.0f V", vca->state);
-      lv_label_set_text(objects.l2_l3_label, buf);
+      lv_label_set_text(objects.l1_l3_label, buf);  // UCA = L3-L1
     }
   }
 
   // Total active power
   auto *tp = this->hub_->get_total_active_power_sensor();
-  if (tp && tp->has_state()) {
+  if (has_value(tp)) {
     snprintf(buf, sizeof(buf), "%.1f kW", tp->state);
     lv_label_set_text(objects.active_power_label, buf);
   }
 
   // Reactive power
   auto *rp = this->hub_->get_reactive_power_sensor();
-  if (rp && rp->has_state()) {
+  if (has_value(rp)) {
     snprintf(buf, sizeof(buf), "%.1f kVAR", rp->state);
     lv_label_set_text(objects.reactive_power_label, buf);
   }
 
   // Apparent power
   auto *ap = this->hub_->get_apparent_power_sensor();
-  if (ap && ap->has_state()) {
+  if (has_value(ap)) {
     snprintf(buf, sizeof(buf), "%.1f kVA", ap->state);
     lv_label_set_text(objects.apparent_power_label, buf);
   }
 
   // Power factor
   auto *pf = this->hub_->get_power_factor_sensor();
-  if (pf && pf->has_state()) {
+  if (has_value(pf)) {
     snprintf(buf, sizeof(buf), "%.2f", pf->state);
     lv_label_set_text(objects.power_factor_label, buf);
   }
 
   // Frequency
   auto *freq = this->hub_->get_gen_frequency_sensor();
-  if (freq && freq->has_state()) {
+  if (has_value(freq)) {
     snprintf(buf, sizeof(buf), "%.1f Hz", freq->state);
     lv_label_set_text(objects.frequency_label, buf);
   }
@@ -482,10 +505,17 @@ void SmartgenHSC941Display::update_event_log_() {
   // both the main loop and the HTTP task, so we must never hold a reference.
   std::vector<smartgen_hsc941_web::EventEntry> log = this->web_->get_event_log_copy();
 
-  // Only rebuild if count changed
-  if (log.size() == this->prev_event_count_)
+  // Only rebuild when the log changed. The count alone isn't enough: the web
+  // log is a ring capped at MAX_LOG_ENTRIES, so once full its size stops
+  // changing — compare the newest entry as well.
+  time_t newest_ts = log.empty() ? 0 : log.back().timestamp;
+  size_t newest_hash = log.empty() ? 0 : std::hash<std::string>{}(log.back().message);
+  if (log.size() == this->prev_event_count_ && newest_ts == this->prev_event_ts_ &&
+      newest_hash == this->prev_event_hash_)
     return;
   this->prev_event_count_ = log.size();
+  this->prev_event_ts_ = newest_ts;
+  this->prev_event_hash_ = newest_hash;
 
   lv_obj_clean(objects.event_log_list);
 

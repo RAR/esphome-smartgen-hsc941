@@ -1067,7 +1067,7 @@ function execCmd(){
  if(pendingCoil===null)return;
  const coil=pendingCoil;closeModal();
  fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({coil:coil})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Command sent successfully':'Command failed','ok');setTimeout(poll,500);})
+ .then(r=>r.json()).then(d=>{toast(d.ok?'Command sent successfully':'Command failed',d.ok?'ok':'err');setTimeout(poll,500);})
  .catch(()=>toast('Communication error','err'));
 }
 function toast(msg,cls){
@@ -1083,14 +1083,16 @@ function initRelays(rels){
  const sec=document.getElementById('relaySection');
  if(sec)sec.style.display='';
  let h='';
- rels.forEach((r,i)=>{
+ rels.forEach(r=>{
+  const i=r.idx;
   h+=`<div class="relay-item" id="rly_${i}"><span class="relay-lbl">${r.name}</span><label class="toggle"><input type="checkbox" id="rly_cb_${i}" onchange="toggleRelay(${i},this.checked)"><span class="slider"></span></label><span class="relay-state" id="rly_st_${i}">OFF</span></div>`;
  });
  document.getElementById('relayPanel').innerHTML=h;
 }
 function updateRelays(rels){
  if(!rels||!rels.length)return;
- rels.forEach((r,i)=>{
+ rels.forEach(r=>{
+  const i=r.idx;
   const on=!!r.state;
   const row=document.getElementById('rly_'+i);
   const cb=document.getElementById('rly_cb_'+i);
@@ -1988,8 +1990,11 @@ void SmartgenHSC941Web::load_thermostat_config_() {
       if (!start) break;
       const char *end = strchr(start, '}');
       if (!end) break;
-      this->relay_thermostats_[idx].enabled =
-          (strstr(start, "\"e\":1") != nullptr || strstr(start, "\"e\":true") != nullptr);
+      // Only look inside this object — an unbounded strstr() would pick up
+      // a later relay's flag.
+      const char *e1 = strstr(start, "\"e\":1");
+      const char *e2 = strstr(start, "\"e\":true");
+      this->relay_thermostats_[idx].enabled = (e1 && e1 < end) || (e2 && e2 < end);
       const char *sk = strstr(start, "\"s\":\"");
       if (sk && sk < end) {
         sk += 5;
@@ -2291,11 +2296,16 @@ void SmartgenHSC941Web::check_alarm_transitions_() {
     this->buzzer_active_ = true;
     ESP_LOGW(TAG, "Alarm buzzer activated");
   }
-  if (!any_alarm && this->buzzer_active_) {
-    this->buzzer_stop_();
-    this->buzzer_active_ = false;
+  if (!any_alarm) {
+    if (this->buzzer_active_) {
+      this->buzzer_stop_();
+      this->buzzer_active_ = false;
+      ESP_LOGI(TAG, "Alarm buzzer deactivated");
+    }
+    // Silencing only lasts for the alarm it was pressed on. (Silence clears
+    // buzzer_active_, so this must not depend on it or the buzzer stays muted
+    // until reboot.)
     this->buzzer_silenced_ = false;
-    ESP_LOGI(TAG, "Alarm buzzer deactivated");
   }
 }
 
@@ -3078,7 +3088,7 @@ esp_err_t SmartgenHSC941Web::handle_api_status_(httpd_req_t *req) {
   if (self->ambient_temp_ != nullptr) {
     if (!json.empty() && json.back() == '}') json.pop_back();
     json += ",\"ambient_temp\":";
-    if (self->ambient_temp_->has_state()) {
+    if (self->ambient_temp_->has_state() && !std::isnan(self->ambient_temp_->state)) {
       char buf[16];
       snprintf(buf, sizeof(buf), "%.1f", self->ambient_temp_->state);
       json += buf;
@@ -3095,7 +3105,7 @@ esp_err_t SmartgenHSC941Web::handle_api_status_(httpd_req_t *req) {
   if (self->ambient_humidity_ != nullptr) {
     if (!json.empty() && json.back() == '}') json.pop_back();
     json += ",\"ambient_humidity\":";
-    if (self->ambient_humidity_->has_state()) {
+    if (self->ambient_humidity_->has_state() && !std::isnan(self->ambient_humidity_->state)) {
       char buf[16];
       snprintf(buf, sizeof(buf), "%.1f", self->ambient_humidity_->state);
       json += buf;
@@ -3373,6 +3383,17 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
       const char *r = R"({"ok":false,"error":"Exercise already running"})";
       return httpd_resp_send(req, r, strlen(r));
     }
+    // Same guards as the scheduler: an exercise run ends by opening the
+    // transfer switch and stopping the engine, which must not happen to a
+    // generator that is already running for another reason (e.g. an outage).
+    if (self->controller_ == nullptr || !self->controller_->is_connected() ||
+        self->controller_->is_engine_running()) {
+      httpd_resp_set_type(req, "application/json");
+      const char *r = (self->controller_ != nullptr && self->controller_->is_connected())
+                          ? R"({"ok":false,"error":"Engine is already running"})"
+                          : R"({"ok":false,"error":"Controller not connected"})";
+      return httpd_resp_send(req, r, strlen(r));
+    }
     self->start_exercise_();
     httpd_resp_set_type(req, "application/json");
     const char *r = R"({"ok":true,"msg":"Exercise started"})";
@@ -3521,8 +3542,10 @@ esp_err_t SmartgenHSC941Web::handle_api_thermostat_post_(httpd_req_t *req) {
     if (idx < 0 || idx >= MAX_RELAYS) { p = end + 1; continue; }
 
     // enabled
-    self->relay_thermostats_[idx].enabled =
-        (strstr(start, "\"enabled\":true") != nullptr);
+    // enabled — only look inside this object; an unbounded strstr() would
+    // pick up a later relay's flag.
+    const char *en_p = strstr(start, "\"enabled\":true");
+    self->relay_thermostats_[idx].enabled = (en_p && en_p < end);
 
     // sensor key
     const char *sk = strstr(start, "\"sensor\":\"");
@@ -3537,15 +3560,21 @@ esp_err_t SmartgenHSC941Web::handle_api_thermostat_post_(httpd_req_t *req) {
     }
 
     // on_below
+    // on_below / off_above — accept only a finite pair with on_below below
+    // off_above. An inverted pair makes the relay toggle on every thermostat
+    // step, and NaN/Inf would break the JSON this endpoint returns.
+    float on_below = self->relay_thermostats_[idx].on_below;
+    float off_above = self->relay_thermostats_[idx].off_above;
     const char *onp = strstr(start, "\"on_below\":");
-    if (onp && onp < end) {
-      self->relay_thermostats_[idx].on_below = strtof(onp + 11, nullptr);
-    }
-
-    // off_above
+    if (onp && onp < end) on_below = strtof(onp + 11, nullptr);
     const char *offp = strstr(start, "\"off_above\":");
-    if (offp && offp < end) {
-      self->relay_thermostats_[idx].off_above = strtof(offp + 12, nullptr);
+    if (offp && offp < end) off_above = strtof(offp + 12, nullptr);
+    if (std::isfinite(on_below) && std::isfinite(off_above) && on_below < off_above) {
+      self->relay_thermostats_[idx].on_below = on_below;
+      self->relay_thermostats_[idx].off_above = off_above;
+    } else {
+      ESP_LOGW(TAG, "Thermostat %d: ignoring thresholds (on_below must be below off_above)", idx);
+      self->relay_thermostats_[idx].enabled = false;
     }
 
     p = end + 1;
@@ -3726,16 +3755,22 @@ esp_err_t SmartgenHSC941Web::handle_api_maintenance_post_(httpd_req_t *req) {
   body[received] = '\0';
 
   // Parse {"action":"reset","index":N}
-  if (strstr(body, "\"reset\"")) {
+  // (Import bodies carry a "reset" field per item, so rule import out first.)
+  if (strstr(body, "\"import\"") == nullptr && strstr(body, "\"reset\"")) {
     const char *idx_p = strstr(body, "\"index\":");
     if (idx_p) {
       int idx = atoi(idx_p + 8);
       if (idx >= 0 && idx < MAX_MAINT_ITEMS) {
-        float total_hrs = 0;
-        if (self->controller_) {
-          auto *s = self->controller_->get_total_hours_sensor();
-          if (s && s->has_state()) total_hrs = s->state;
+        // Without a real hours reading, storing 0 would show the item as
+        // overdue by the engine's whole life.
+        auto *hs = self->controller_ ? self->controller_->get_total_hours_sensor() : nullptr;
+        if (hs == nullptr || !hs->has_state() || std::isnan(hs->state)) {
+          delete[] body;
+          httpd_resp_set_type(req, "application/json");
+          const char *r = R"({"ok":false,"error":"Engine hours not available yet"})";
+          return httpd_resp_send(req, r, strlen(r));
         }
+        float total_hrs = hs->state;
         self->maint_items_[idx].last_reset_hours = total_hrs;
         self->save_maintenance_config_();
         char msg[64];
@@ -3938,12 +3973,14 @@ esp_err_t SmartgenHSC941Web::handle_api_fuel_post_(httpd_req_t *req) {
   body[received] = '\0';
 
   if (strstr(body, "\"fill\"")) {
-    float total_hrs = 0;
-    if (self->controller_) {
-      auto *s = self->controller_->get_total_hours_sensor();
-      if (s && s->has_state()) total_hrs = s->state;
+    // Without a real hours reading, storing 0 would show the tank as empty.
+    auto *hs = self->controller_ ? self->controller_->get_total_hours_sensor() : nullptr;
+    if (hs == nullptr || !hs->has_state() || std::isnan(hs->state)) {
+      httpd_resp_set_type(req, "application/json");
+      const char *r = R"({"ok":false,"error":"Engine hours not available yet"})";
+      return httpd_resp_send(req, r, strlen(r));
     }
-    self->last_fill_hours_ = total_hrs;
+    self->last_fill_hours_ = hs->state;
     self->save_fuel_config_();
     self->log_event("Fuel tank marked as filled");
   }
