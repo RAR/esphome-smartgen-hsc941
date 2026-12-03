@@ -11,7 +11,6 @@ from esphome.const import (
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_ENERGY,
     DEVICE_CLASS_POWER_FACTOR,
-    DEVICE_CLASS_SPEED,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_VOLT,
@@ -160,7 +159,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_AUX_SENSOR_1): sensor_schema("", "mdi:gauge", 0),
         cv.Optional(CONF_AUX_SENSOR_1_RESISTANCE): sensor_schema(UNIT_OHM, "mdi:omega", 1),
         # Engine Speed
-        cv.Optional(CONF_ENGINE_SPEED): sensor_schema(UNIT_RPM, "mdi:engine", 0, DEVICE_CLASS_SPEED),
+        cv.Optional(CONF_ENGINE_SPEED): sensor_schema(UNIT_RPM, "mdi:engine", 0),
         # Battery
         cv.Optional(CONF_BATTERY_VOLTAGE): sensor_schema(UNIT_VOLT, "mdi:car-battery", 1, DEVICE_CLASS_VOLTAGE),
         cv.Optional(CONF_CHARGE_VOLTAGE): sensor_schema(UNIT_VOLT, "mdi:battery-charging", 1, DEVICE_CLASS_VOLTAGE),

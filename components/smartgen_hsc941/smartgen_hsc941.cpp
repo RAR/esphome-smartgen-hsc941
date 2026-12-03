@@ -2,8 +2,20 @@
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/hal.h"
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <esp_timer.h>
+#include <fcntl.h>
+#include <lwip/netdb.h>
+#include <lwip/sockets.h>
+#include <unistd.h>
+
+#ifdef USE_NETWORK
+#include "esphome/components/network/util.h"
+#endif
+
 #include <esp_rom_sys.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -22,6 +34,18 @@ static const uint8_t FC_WRITE_SINGLE_COIL = 0x05;
 static const uint32_t RESPONSE_TIMEOUT_MS = 500;
 static const uint32_t INTER_FRAME_DELAY_MS = 5;
 static const uint32_t TX_SETTLE_US = 200;
+static const uint32_t BUS_MUTEX_TIMEOUT_MS = 2000;
+
+// TCP timing. The response timeout is longer than the serial one because the
+// gateway's own serial timeout plus network latency sits inside it. Connect is
+// kept short of BUS_MUTEX_TIMEOUT_MS so a web command waiting on the bus isn't
+// starved by one unreachable-gateway attempt.
+static const uint32_t TCP_CONNECT_TIMEOUT_MS = 1500;
+static const uint32_t TCP_RESPONSE_TIMEOUT_MS = 1500;
+static const uint32_t TCP_SEND_TIMEOUT_MS = 1000;
+
+// Largest Modbus RTU frame (address + PDU + CRC)
+static const size_t RTU_MAX_FRAME = 256;
 
 // Async coil-write queue: main-loop callers enqueue these; the poll task drains
 // them and performs the (blocking) write off the main loop.
@@ -30,6 +54,12 @@ struct CoilWriteCmd {
   bool value;
 };
 static const UBaseType_t COIL_WRITE_QUEUE_LEN = 8;
+
+// What each update cycle reads
+static const uint16_t POLL_COIL_START = 0;
+static const uint16_t POLL_COIL_COUNT = 88;                    // coils 0-87
+static const uint16_t POLL_REG_START = 0x0007;
+static const uint16_t POLL_REG_COUNT = 0x0041 - 0x0007 + 1;    // 59 registers
 
 // ============================================================
 //  SmartgenButton implementation
@@ -65,7 +95,7 @@ uint16_t SmartgenHSC941::crc16_(const uint8_t *data, size_t length) {
 // ============================================================
 //  UART Initialization
 // ============================================================
-void SmartgenHSC941::init_uart_() {
+bool SmartgenHSC941::init_uart_() {
   this->uart_port_ = static_cast<uart_port_t>(this->uart_num_);
 
   uart_config_t uart_config = {};
@@ -100,14 +130,14 @@ void SmartgenHSC941::init_uart_() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
     this->mark_failed();
-    return;
+    return false;
   }
 
   err = uart_param_config(this->uart_port_, &uart_config);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "uart_param_config failed: %s", esp_err_to_name(err));
     this->mark_failed();
-    return;
+    return false;
   }
 
   err = uart_set_pin(this->uart_port_, this->tx_pin_, this->rx_pin_,
@@ -115,7 +145,7 @@ void SmartgenHSC941::init_uart_() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "uart_set_pin failed: %s", esp_err_to_name(err));
     this->mark_failed();
-    return;
+    return false;
   }
 
   // Configure RS485 mode
@@ -127,9 +157,9 @@ void SmartgenHSC941::init_uart_() {
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "uart_set_mode RS485 failed: %s", esp_err_to_name(err));
       this->mark_failed();
-      return;
+      return false;
     }
-    // Flush RX after TX to discard echo bytes from half-duplex transceiver
+    // Start with an empty RX buffer
     uart_flush_input(this->uart_port_);
     ESP_LOGI(TAG, "RS485 hardware half-duplex mode enabled");
   } else if (this->flow_control_pin_ >= 0) {
@@ -145,6 +175,7 @@ void SmartgenHSC941::init_uart_() {
   }
 
   ESP_LOGI(TAG, "UART%d initialized successfully", this->uart_num_);
+  return true;
 }
 
 // ============================================================
@@ -164,10 +195,14 @@ void SmartgenHSC941::set_flow_control_(bool transmit) {
 // ============================================================
 void SmartgenHSC941::setup() {
   ESP_LOGCONFIG(TAG, "Setting up SmartGen HSC941...");
-  this->init_uart_();
+  // TCP transports connect lazily from the poll task once the network is up.
+  if (!this->is_tcp_() && !this->init_uart_())
+    return;  // init_uart_() already called mark_failed()
+
   this->bus_mutex_ = xSemaphoreCreateMutex();
-  if (!this->bus_mutex_) {
-    ESP_LOGE(TAG, "Failed to create bus mutex");
+  this->poll_mutex_ = xSemaphoreCreateMutex();
+  if (!this->bus_mutex_ || !this->poll_mutex_) {
+    ESP_LOGE(TAG, "Failed to create mutexes");
     this->mark_failed();
     return;
   }
@@ -178,24 +213,31 @@ void SmartgenHSC941::setup() {
     ESP_LOGW(TAG, "Failed to create coil write queue — writes will run synchronously");
   }
 
-  // Create background polling task (runs Modbus I/O off the main loop)
+  // Create background polling task (runs Modbus I/O off the main loop). Not
+  // pinned: any core will do, and pinning to core 1 fails on single-core chips.
   BaseType_t ret = xTaskCreatePinnedToCore(
-      poll_task_func_, "modbus_poll", 4096, this,
-      1,  // priority (low — main loop is higher)
+      poll_task_func_, "modbus_poll", 6144, this,
+      1,  // priority (same as the main loop; it only runs while blocked on I/O)
       &this->poll_task_,
-      1   // core 1 (keep main loop on core 0)
+      tskNO_AFFINITY
   );
   if (ret != pdPASS) {
     ESP_LOGW(TAG, "Failed to create poll task — falling back to synchronous polling");
     this->poll_task_ = nullptr;
   } else {
-    ESP_LOGI(TAG, "Background Modbus polling task started on core 1");
+    ESP_LOGI(TAG, "Background Modbus polling task started");
   }
 }
 
 void SmartgenHSC941::dump_config() {
   ESP_LOGCONFIG(TAG, "SmartGen HSC941:");
   ESP_LOGCONFIG(TAG, "  Address: %u", this->address_);
+  LOG_UPDATE_INTERVAL(this);
+  if (this->is_tcp_()) {
+    ESP_LOGCONFIG(TAG, "  Transport: %s", this->transport_ == TRANSPORT_TCP ? "Modbus TCP" : "Modbus RTU over TCP");
+    ESP_LOGCONFIG(TAG, "  Host: %s:%u", this->host_.c_str(), this->port_);
+    return;
+  }
   ESP_LOGCONFIG(TAG, "  Baud Rate: %u", this->baud_rate_);
   ESP_LOGCONFIG(TAG, "  TX Pin: %d", this->tx_pin_);
   ESP_LOGCONFIG(TAG, "  RX Pin: %d", this->rx_pin_);
@@ -209,117 +251,393 @@ void SmartgenHSC941::dump_config() {
 }
 
 // ============================================================
-//  Send/Receive Raw Modbus Frame
+//  TCP transport (Modbus TCP / RTU-over-TCP to a gateway or proxy)
 // ============================================================
-bool SmartgenHSC941::send_and_receive_(uint8_t *request, size_t req_len,
-                                        uint8_t *response, size_t *resp_len,
-                                        size_t expected_len) {
-  // Acquire bus mutex — prevents poll/command collision across tasks
-  if (this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(2000)) != pdTRUE) {
-    ESP_LOGW(TAG, "Bus mutex timeout — another transaction in progress");
-    *resp_len = 0;
+static inline uint32_t now_ms() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+// Waits until the socket is readable (or writable). Returns false on timeout.
+static bool socket_wait(int sock, bool for_write, uint32_t timeout_ms) {
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(sock, &fds);
+  struct timeval tv;
+  tv.tv_sec = timeout_ms / 1000;
+  tv.tv_usec = (timeout_ms % 1000) * 1000;
+  int rc = select(sock + 1, for_write ? nullptr : &fds, for_write ? &fds : nullptr, nullptr, &tv);
+  return rc > 0;
+}
+
+void SmartgenHSC941::tcp_close_() {
+  if (this->sock_ >= 0) {
+    close(this->sock_);
+    this->sock_ = -1;
+  }
+}
+
+bool SmartgenHSC941::tcp_connect_() {
+  if (this->sock_ >= 0)
+    return true;
+
+#ifdef USE_NETWORK
+  if (!network::is_connected()) {
+    ESP_LOGD(TAG, "Network not connected yet — skipping connect to %s:%u", this->host_.c_str(), this->port_);
+    return false;
+  }
+#endif
+
+  struct addrinfo hints = {};
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  char port_str[6];
+  snprintf(port_str, sizeof(port_str), "%u", this->port_);
+
+  struct addrinfo *res = nullptr;
+  int rc = getaddrinfo(this->host_.c_str(), port_str, &hints, &res);
+  if (rc != 0 || res == nullptr) {
+    ESP_LOGW(TAG, "Could not resolve %s (error %d)", this->host_.c_str(), rc);
+    if (res != nullptr)
+      freeaddrinfo(res);
     return false;
   }
 
-  bool success = this->send_and_receive_locked_(request, req_len, response, resp_len, expected_len);
+  int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+  if (sock < 0) {
+    ESP_LOGW(TAG, "socket() failed: errno %d", errno);
+    freeaddrinfo(res);
+    return false;
+  }
+
+  // Non-blocking for the socket's whole life: every wait goes through select()
+  // with an explicit timeout, so a dead peer can never hang the bus mutex.
+  fcntl(sock, F_SETFL, fcntl(sock, F_GETFL, 0) | O_NONBLOCK);
+
+  rc = connect(sock, res->ai_addr, res->ai_addrlen);
+  freeaddrinfo(res);
+  if (rc != 0) {
+    int err = errno;
+    if (err == EINPROGRESS) {
+      if (socket_wait(sock, true, TCP_CONNECT_TIMEOUT_MS)) {
+        socklen_t len = sizeof(err);
+        if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &err, &len) != 0)
+          err = errno;
+      } else {
+        err = ETIMEDOUT;
+      }
+    }
+    if (err != 0) {
+      ESP_LOGW(TAG, "Connect to %s:%u failed: errno %d", this->host_.c_str(), this->port_, err);
+      close(sock);
+      return false;
+    }
+  }
+
+  int one = 1;
+  setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+  setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+
+  this->sock_ = sock;
+  ESP_LOGI(TAG, "Connected to %s:%u", this->host_.c_str(), this->port_);
+  return true;
+}
+
+bool SmartgenHSC941::tcp_send_(const uint8_t *data, size_t len) {
+  size_t sent = 0;
+  while (sent < len) {
+    int n = send(this->sock_, data + sent, len - sent, 0);
+    if (n > 0) {
+      sent += n;
+      continue;
+    }
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && socket_wait(this->sock_, true, TCP_SEND_TIMEOUT_MS))
+      continue;
+    ESP_LOGW(TAG, "TCP send failed (errno %d) — closing connection", errno);
+    this->tcp_close_();
+    return false;
+  }
+  return true;
+}
+
+int SmartgenHSC941::tcp_recv_(uint8_t *data, size_t max_len, uint32_t timeout_ms) {
+  if (!socket_wait(this->sock_, false, timeout_ms))
+    return 0;
+  int n = recv(this->sock_, data, max_len, 0);
+  if (n > 0)
+    return n;
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+    return 0;
+  ESP_LOGW(TAG, "TCP connection lost (%s) — closing", n == 0 ? "closed by peer" : "recv error");
+  this->tcp_close_();
+  return -1;
+}
+
+bool SmartgenHSC941::tcp_recv_exact_(uint8_t *data, size_t len, uint32_t start_ms, uint32_t timeout_ms) {
+  size_t got = 0;
+  while (got < len) {
+    uint32_t elapsed = now_ms() - start_ms;
+    if (elapsed >= timeout_ms)
+      return false;
+    int n = this->tcp_recv_(data + got, len - got, timeout_ms - elapsed);
+    if (n < 0)
+      return false;
+    got += n;
+  }
+  return true;
+}
+
+// Discards anything already buffered (a late reply to a request we gave up on)
+// and notices a connection the peer has closed since the last transaction.
+void SmartgenHSC941::tcp_drain_() {
+  uint8_t scratch[32];
+  while (this->sock_ >= 0) {
+    int n = recv(this->sock_, scratch, sizeof(scratch), 0);
+    if (n > 0)
+      continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+      return;
+    ESP_LOGD(TAG, "TCP connection was closed — reconnecting");
+    this->tcp_close_();
+  }
+}
+
+// ============================================================
+//  Send a request and receive its response (any transport)
+// ============================================================
+bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
+                                        uint8_t *response, size_t *resp_len,
+                                        size_t expected_len) {
+  *resp_len = 0;
+
+  // Acquire bus mutex — prevents poll/command collision across tasks
+  if (this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(BUS_MUTEX_TIMEOUT_MS)) != pdTRUE) {
+    ESP_LOGW(TAG, "Bus mutex timeout — another transaction in progress");
+    return false;
+  }
+
+  bool success;
+  if (this->transport_ == TRANSPORT_TCP) {
+    success = this->transact_mbap_(request, req_len, response, resp_len, expected_len);
+  } else {
+    success = this->transact_rtu_(request, req_len, response, resp_len, expected_len);
+  }
 
   if (this->bus_mutex_) xSemaphoreGive(this->bus_mutex_);
   return success;
 }
 
-bool SmartgenHSC941::send_and_receive_locked_(uint8_t *request, size_t req_len,
-                                               uint8_t *response, size_t *resp_len,
-                                               size_t expected_len) {
-  // Flush any stale data in RX buffer
-  uart_flush_input(this->uart_port_);
-
-  // Set to transmit mode
-  this->set_flow_control_(true);
-
-  // Send request
-  int written = uart_write_bytes(this->uart_port_, request, req_len);
-  if (written != (int) req_len) {
-    ESP_LOGW(TAG, "UART write failed: wrote %d of %zu bytes", written, req_len);
-    this->set_flow_control_(false);
+// ============================================================
+//  Modbus RTU framing (CRC-16) — local UART or RTU-over-TCP
+// ============================================================
+bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
+                                    uint8_t *response, size_t *resp_len,
+                                    size_t expected_len) {
+  uint8_t frame[RTU_MAX_FRAME];
+  if (req_len + 2 > sizeof(frame) || expected_len + 2 > sizeof(frame) || expected_len < 3)
     return false;
-  }
 
-  // Wait for transmission to complete
-  esp_err_t err = uart_wait_tx_done(this->uart_port_, pdMS_TO_TICKS(100));
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "uart_wait_tx_done failed: %s", esp_err_to_name(err));
-  }
+  memcpy(frame, request, req_len);
+  uint16_t crc = crc16_(frame, req_len);
+  frame[req_len] = crc & 0xFF;             // CRC LSB first
+  frame[req_len + 1] = (crc >> 8) & 0xFF;  // CRC MSB
 
-  // Switch to receive mode
-  this->set_flow_control_(false);
+  const bool tcp = this->is_tcp_();
+  const uint32_t timeout_ms = tcp ? TCP_RESPONSE_TIMEOUT_MS : RESPONSE_TIMEOUT_MS;
 
-  // In hardware RS485 mode, flush any TX echo bytes from the RX buffer
-  if (this->rs485_hw_mode_) {
+  if (tcp) {
+    this->tcp_drain_();
+    if (!this->tcp_connect_() || !this->tcp_send_(frame, req_len + 2))
+      return false;
+  } else {
+    // Flush any stale data in RX buffer
     uart_flush_input(this->uart_port_);
-  }
 
-  // Small inter-frame delay
-  vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+    // Set to transmit mode
+    this->set_flow_control_(true);
 
-  // Read response with timeout
-  size_t total_read = 0;
-  uint32_t start_time = (uint32_t)(esp_timer_get_time() / 1000);
-
-  while (total_read < expected_len) {
-    if (((uint32_t)(esp_timer_get_time() / 1000)) - start_time > RESPONSE_TIMEOUT_MS) {
-      ESP_LOGW(TAG, "Response timeout after %zu bytes (expected %zu)", total_read, expected_len);
-      *resp_len = total_read;
+    int written = uart_write_bytes(this->uart_port_, frame, req_len + 2);
+    if (written != (int) (req_len + 2)) {
+      ESP_LOGW(TAG, "UART write failed: wrote %d of %zu bytes", written, req_len + 2);
+      this->set_flow_control_(false);
       return false;
     }
 
-    int available = 0;
-    uart_get_buffered_data_len(this->uart_port_, (size_t *) &available);
-
-    if (available > 0) {
-      size_t to_read = std::min((size_t) available, expected_len - total_read);
-      int read = uart_read_bytes(this->uart_port_, response + total_read, to_read, pdMS_TO_TICKS(50));
-      if (read > 0) {
-        total_read += read;
-      }
-    } else {
-      vTaskDelay(pdMS_TO_TICKS(1));
+    // Wait for transmission to complete
+    esp_err_t err = uart_wait_tx_done(this->uart_port_, pdMS_TO_TICKS(100));
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "uart_wait_tx_done failed: %s", esp_err_to_name(err));
     }
 
-    // Detect a Modbus exception response early. An exception PDU is 5 bytes
-    // (addr, function|0x80, exception code, CRC16) and never reaches
-    // expected_len, so without this check the loop stalls until the full
+    // Switch to receive mode
+    this->set_flow_control_(false);
+
+    // In hardware RS485 mode, flush any TX echo bytes from the RX buffer
+    if (this->rs485_hw_mode_) {
+      uart_flush_input(this->uart_port_);
+    }
+
+    // Small inter-frame delay
+    vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+  }
+
+  // Read the response frame (reusing frame[]) with timeout
+  const size_t want = expected_len + 2;
+  size_t total_read = 0;
+  const uint32_t start_time = now_ms();
+
+  while (total_read < want) {
+    uint32_t elapsed = now_ms() - start_time;
+    if (elapsed >= timeout_ms) {
+      ESP_LOGW(TAG, "Response timeout after %zu bytes (expected %zu)", total_read, want);
+      // A silent TCP peer may be a dead connection — start fresh next time.
+      if (tcp)
+        this->tcp_close_();
+      return false;
+    }
+
+    if (tcp) {
+      int n = this->tcp_recv_(frame + total_read, want - total_read, std::min<uint32_t>(timeout_ms - elapsed, 50));
+      if (n < 0)
+        return false;
+      total_read += n;
+    } else {
+      size_t available = 0;
+      uart_get_buffered_data_len(this->uart_port_, &available);
+      if (available > 0) {
+        size_t to_read = std::min(available, want - total_read);
+        int read = uart_read_bytes(this->uart_port_, frame + total_read, to_read, pdMS_TO_TICKS(50));
+        if (read > 0) {
+          total_read += read;
+        }
+      } else {
+        vTaskDelay(pdMS_TO_TICKS(1));
+      }
+    }
+
+    // Detect a Modbus exception response early. An exception frame is 5 bytes
+    // (addr, function|0x80, exception code, CRC16) and never reaches the
+    // expected length, so without this check the loop stalls until the full
     // response timeout. Valid function codes never set the 0x80 bit.
-    if (total_read >= 5 && (response[1] & 0x80)) {
-      uint16_t received_crc = (uint16_t)(response[4] << 8) | response[3];
-      uint16_t calculated_crc = crc16_(response, 3);
-      if (received_crc == calculated_crc) {
-        ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X",
-                 response[1], response[2]);
-        *resp_len = total_read;
+    if (total_read >= 5 && (frame[1] & 0x80)) {
+      uint16_t received_crc = (uint16_t)(frame[4] << 8) | frame[3];
+      if (received_crc == crc16_(frame, 3)) {
+        ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", frame[1], frame[2]);
         return false;
       }
     }
   }
 
-  *resp_len = total_read;
-
   // Verify CRC
-  if (total_read >= 4) {
-    uint16_t received_crc = (uint16_t)(response[total_read - 1] << 8) | response[total_read - 2];
-    uint16_t calculated_crc = crc16_(response, total_read - 2);
-    if (received_crc != calculated_crc) {
-      ESP_LOGW(TAG, "CRC mismatch: received=0x%04X, calculated=0x%04X", received_crc, calculated_crc);
-      return false;
-    }
-  }
-
-  // Verify slave address
-  if (response[0] != this->address_) {
-    ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, response[0]);
+  uint16_t received_crc = (uint16_t)(frame[total_read - 1] << 8) | frame[total_read - 2];
+  uint16_t calculated_crc = crc16_(frame, total_read - 2);
+  if (received_crc != calculated_crc) {
+    ESP_LOGW(TAG, "CRC mismatch: received=0x%04X, calculated=0x%04X", received_crc, calculated_crc);
     return false;
   }
 
+  // Verify slave address
+  if (frame[0] != this->address_) {
+    ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, frame[0]);
+    return false;
+  }
+
+  memcpy(response, frame, expected_len);
+  *resp_len = expected_len;
   return true;
+}
+
+// ============================================================
+//  Modbus TCP framing (MBAP header, no CRC)
+// ============================================================
+bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
+                                     uint8_t *response, size_t *resp_len,
+                                     size_t expected_len) {
+  // MBAP: transaction id (2), protocol id (2, always 0), length (2, counts the
+  // unit id and the PDU), unit id (1). Our request already starts with the
+  // unit id, so it follows the first six header bytes directly.
+  uint8_t adu[6 + 16];
+  if (req_len < 2 || req_len > 16 || expected_len < 3)
+    return false;
+
+  this->tcp_drain_();
+  if (!this->tcp_connect_())
+    return false;
+
+  const uint16_t tid = ++this->transaction_id_;
+  adu[0] = tid >> 8;
+  adu[1] = tid & 0xFF;
+  adu[2] = 0;
+  adu[3] = 0;
+  adu[4] = (req_len >> 8) & 0xFF;
+  adu[5] = req_len & 0xFF;
+  memcpy(adu + 6, request, req_len);
+  if (!this->tcp_send_(adu, 6 + req_len))
+    return false;
+
+  const uint32_t start_time = now_ms();
+  for (;;) {
+    uint8_t header[7];
+    if (!this->tcp_recv_exact_(header, sizeof(header), start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+      if (this->sock_ >= 0) {
+        ESP_LOGW(TAG, "Modbus TCP response timeout");
+        // A silent peer may be a dead connection — start fresh next time.
+        this->tcp_close_();
+      }
+      return false;
+    }
+
+    const uint16_t resp_tid = ((uint16_t) header[0] << 8) | header[1];
+    const uint16_t protocol = ((uint16_t) header[2] << 8) | header[3];
+    const uint16_t length = ((uint16_t) header[4] << 8) | header[5];
+    // length covers the unit id + PDU; the smallest PDU is an exception (2 bytes)
+    if (protocol != 0 || length < 3 || length > 254) {
+      ESP_LOGW(TAG, "Invalid Modbus TCP header (protocol=%u, length=%u) — closing connection", protocol, length);
+      this->tcp_close_();
+      return false;
+    }
+
+    const size_t frame_len = length;  // unit id + PDU, same layout as response[]
+    if (resp_tid != tid || frame_len > expected_len) {
+      // Either a late reply to an earlier request (skip it and keep waiting for
+      // ours) or a reply too long to be what we asked for. Both need the body
+      // read off the stream to stay in sync.
+      uint8_t scratch[32];
+      size_t remaining = frame_len - 1;
+      while (remaining > 0) {
+        size_t chunk = std::min(remaining, sizeof(scratch));
+        if (!this->tcp_recv_exact_(scratch, chunk, start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+          this->tcp_close_();
+          return false;
+        }
+        remaining -= chunk;
+      }
+      if (resp_tid != tid) {
+        ESP_LOGD(TAG, "Discarding stale Modbus TCP response (transaction %u, expected %u)", resp_tid, tid);
+        continue;
+      }
+      ESP_LOGW(TAG, "Modbus TCP response too long: %zu bytes (expected %zu)", frame_len, expected_len);
+      return false;
+    }
+
+    response[0] = header[6];
+    if (!this->tcp_recv_exact_(response + 1, frame_len - 1, start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+      this->tcp_close_();
+      return false;
+    }
+    *resp_len = frame_len;
+
+    if (response[1] & 0x80) {
+      ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", response[1], response[2]);
+      return false;
+    }
+    if (response[0] != this->address_) {
+      ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, response[0]);
+      return false;
+    }
+    if (frame_len != expected_len) {
+      ESP_LOGW(TAG, "Modbus TCP response too short: %zu bytes (expected %zu)", frame_len, expected_len);
+      return false;
+    }
+    return true;
+  }
 }
 
 // ============================================================
@@ -327,24 +645,23 @@ bool SmartgenHSC941::send_and_receive_locked_(uint8_t *request, size_t req_len,
 // ============================================================
 bool SmartgenHSC941::read_coils_(uint16_t start_address, uint16_t quantity,
                                   uint8_t *coil_data, size_t *data_len) {
-  uint8_t request[8];
+  uint8_t request[6];
   request[0] = this->address_;
   request[1] = FC_READ_COILS;
   request[2] = (start_address >> 8) & 0xFF;
   request[3] = start_address & 0xFF;
   request[4] = (quantity >> 8) & 0xFF;
   request[5] = quantity & 0xFF;
-  uint16_t crc = crc16_(request, 6);
-  request[6] = crc & 0xFF;        // CRC LSB
-  request[7] = (crc >> 8) & 0xFF; // CRC MSB
 
-  // Response: address(1) + function(1) + byte_count(1) + data(N) + crc(2)
+  // Response: address(1) + function(1) + byte_count(1) + data(N)
   uint8_t byte_count = (quantity + 7) / 8;
-  size_t expected_len = 3 + byte_count + 2;
+  size_t expected_len = 3 + byte_count;
   uint8_t response[64];
   size_t resp_len = 0;
+  if (expected_len > sizeof(response))
+    return false;
 
-  if (!this->send_and_receive_(request, 8, response, &resp_len, expected_len)) {
+  if (!this->send_and_receive_(request, sizeof(request), response, &resp_len, expected_len)) {
     return false;
   }
 
@@ -373,23 +690,24 @@ bool SmartgenHSC941::read_coils_(uint16_t start_address, uint16_t quantity,
 // ============================================================
 bool SmartgenHSC941::read_holding_registers_(uint16_t start_address, uint16_t quantity,
                                               uint16_t *reg_data) {
-  uint8_t request[8];
+  // Modbus allows at most 125 registers per FC03 request
+  if (quantity == 0 || quantity > 125)
+    return false;
+
+  uint8_t request[6];
   request[0] = this->address_;
   request[1] = FC_READ_HOLDING_REGISTERS;
   request[2] = (start_address >> 8) & 0xFF;
   request[3] = start_address & 0xFF;
   request[4] = (quantity >> 8) & 0xFF;
   request[5] = quantity & 0xFF;
-  uint16_t crc = crc16_(request, 6);
-  request[6] = crc & 0xFF;
-  request[7] = (crc >> 8) & 0xFF;
 
-  // Response: address(1) + function(1) + byte_count(1) + data(2*N) + crc(2)
-  size_t expected_len = 3 + (quantity * 2) + 2;
-  uint8_t response[256];
+  // Response: address(1) + function(1) + byte_count(1) + data(2*N)
+  size_t expected_len = 3 + (quantity * 2);
+  uint8_t response[RTU_MAX_FRAME];
   size_t resp_len = 0;
 
-  if (!this->send_and_receive_(request, 8, response, &resp_len, expected_len)) {
+  if (!this->send_and_receive_(request, sizeof(request), response, &resp_len, expected_len)) {
     return false;
   }
 
@@ -419,7 +737,7 @@ bool SmartgenHSC941::read_holding_registers_(uint16_t start_address, uint16_t qu
 //  Write Single Coil (Function Code 05H)
 // ============================================================
 bool SmartgenHSC941::write_coil(uint16_t coil_address, bool value) {
-  uint8_t request[8];
+  uint8_t request[6];
   request[0] = this->address_;
   request[1] = FC_WRITE_SINGLE_COIL;
   request[2] = (coil_address >> 8) & 0xFF;
@@ -427,20 +745,20 @@ bool SmartgenHSC941::write_coil(uint16_t coil_address, bool value) {
   // Modbus FC05 output value: 0xFF00 = ON, 0x0000 = OFF
   request[4] = value ? 0xFF : 0x00;
   request[5] = 0x00;
-  uint16_t crc = crc16_(request, 6);
-  request[6] = crc & 0xFF;
-  request[7] = (crc >> 8) & 0xFF;
 
-  ESP_LOGD(TAG, "Write coil %u = %s (frame: %02X %02X %02X %02X %02X %02X %02X %02X)",
+  ESP_LOGD(TAG, "Write coil %u = %s (request: %02X %02X %02X %02X %02X %02X)",
            coil_address, value ? "ON" : "OFF",
-           request[0], request[1], request[2], request[3],
-           request[4], request[5], request[6], request[7]);
+           request[0], request[1], request[2], request[3], request[4], request[5]);
 
-  // Response is echo of request (8 bytes)
-  uint8_t response[8];
+  // A successful response echoes the request
+  uint8_t response[6];
   size_t resp_len = 0;
 
-  bool ok = this->send_and_receive_(request, 8, response, &resp_len, 8);
+  bool ok = this->send_and_receive_(request, sizeof(request), response, &resp_len, sizeof(response));
+  if (ok && memcmp(request, response, sizeof(request)) != 0) {
+    ESP_LOGW(TAG, "Coil %u write: response does not echo the request", coil_address);
+    ok = false;
+  }
 
   if (ok) {
     ESP_LOGI(TAG, "Coil %u write successful", coil_address);
@@ -866,7 +1184,6 @@ void SmartgenHSC941::poll_task_func_(void *arg) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     self->drain_coil_write_queue_();
     self->do_poll_();
-    self->poll_data_ready_ = true;
   }
 }
 
@@ -906,36 +1223,31 @@ void SmartgenHSC941::drain_coil_write_queue_() {
 void SmartgenHSC941::do_poll_() {
   ESP_LOGD(TAG, "Polling SmartGen HSC941 at address %u...", this->address_);
 
-  this->poll_coils_ok_ = false;
-  this->poll_regs_ok_ = false;
+  PollResult result{};
 
   // ---- Read Coils (Function Code 01H) ----
-  {
-    this->poll_coil_data_len_ = 0;
-    memset(this->poll_coil_data_, 0, sizeof(this->poll_coil_data_));
-    if (this->read_coils_(0, 88, this->poll_coil_data_, &this->poll_coil_data_len_)) {
-      ESP_LOGD(TAG, "Read %zu bytes of coil data", this->poll_coil_data_len_);
-      this->poll_coils_ok_ = true;
-    } else {
-      ESP_LOGW(TAG, "Failed to read coils 0-87");
-    }
-    vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+  if (this->read_coils_(POLL_COIL_START, POLL_COIL_COUNT, result.coil_data, &result.coil_data_len)) {
+    ESP_LOGD(TAG, "Read %zu bytes of coil data", result.coil_data_len);
+    result.coils_ok = true;
+  } else {
+    ESP_LOGW(TAG, "Failed to read coils %u-%u", POLL_COIL_START, POLL_COIL_START + POLL_COIL_COUNT - 1);
   }
+  vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
 
   // ---- Read Holding Registers (Function Code 03H) ----
-  {
-    memset(this->poll_reg_data_, 0, sizeof(this->poll_reg_data_));
-    const uint16_t reg_start = 0x0007;
-    const uint16_t reg_count = 0x0041 - 0x0007 + 1;  // 59 registers
-    if (this->read_holding_registers_(reg_start, reg_count, this->poll_reg_data_)) {
-      ESP_LOGD(TAG, "Read %u holding registers starting at 0x%04X", reg_count, reg_start);
-      this->poll_regs_ok_ = true;
-    } else {
-      ESP_LOGW(TAG, "Failed to read holding registers 0x%04X-0x%04X", reg_start, reg_start + reg_count - 1);
-    }
+  if (this->read_holding_registers_(POLL_REG_START, POLL_REG_COUNT, result.reg_data)) {
+    ESP_LOGD(TAG, "Read %u holding registers starting at 0x%04X", POLL_REG_COUNT, POLL_REG_START);
+    result.regs_ok = true;
+  } else {
+    ESP_LOGW(TAG, "Failed to read holding registers 0x%04X-0x%04X", POLL_REG_START,
+             POLL_REG_START + POLL_REG_COUNT - 1);
   }
 
-  this->poll_success_ = this->poll_coils_ok_ || this->poll_regs_ok_;
+  // Hand the result to the main loop
+  if (this->poll_mutex_) xSemaphoreTake(this->poll_mutex_, portMAX_DELAY);
+  this->poll_result_ = result;
+  this->poll_data_ready_ = true;
+  if (this->poll_mutex_) xSemaphoreGive(this->poll_mutex_);
 }
 
 // ============================================================
@@ -948,7 +1260,6 @@ void SmartgenHSC941::update() {
   } else {
     // No background task — poll synchronously (fallback)
     this->do_poll_();
-    this->poll_data_ready_ = true;
   }
 }
 
@@ -958,31 +1269,37 @@ void SmartgenHSC941::update() {
 void SmartgenHSC941::loop() {
   if (!this->poll_data_ready_)
     return;
-  this->poll_data_ready_ = false;
 
-  this->process_poll_results_();
+  PollResult result;
+  if (this->poll_mutex_) xSemaphoreTake(this->poll_mutex_, portMAX_DELAY);
+  result = this->poll_result_;
+  this->poll_data_ready_ = false;
+  if (this->poll_mutex_) xSemaphoreGive(this->poll_mutex_);
+
+  this->process_poll_results_(result);
 }
 
-void SmartgenHSC941::process_poll_results_() {
-  if (this->poll_coils_ok_) {
-    this->process_coil_data_(this->poll_coil_data_, this->poll_coil_data_len_, 0, 88);
+void SmartgenHSC941::process_poll_results_(const PollResult &result) {
+  if (result.coils_ok) {
+    this->process_coil_data_(result.coil_data, result.coil_data_len, POLL_COIL_START, POLL_COIL_COUNT);
   }
 
-  if (this->poll_regs_ok_) {
-    const uint16_t reg_start = 0x0007;
-    const uint16_t reg_count = 0x0041 - 0x0007 + 1;
-    this->process_register_data_(this->poll_reg_data_, reg_start, reg_count);
+  if (result.regs_ok) {
+    this->process_register_data_(result.reg_data, POLL_REG_START, POLL_REG_COUNT);
   }
 
   // Track communication health
-  if (this->poll_success_) {
+  if (result.coils_ok || result.regs_ok) {
     this->comm_failures_ = 0;
     this->status_clear_warning();
   } else {
-    this->comm_failures_++;
-    if (this->comm_failures_ >= MAX_FAILURES) {
+    // Saturate: letting the uint8_t wrap would report "connected" again after
+    // 256 failed polls.
+    if (this->comm_failures_ < MAX_FAILURES)
+      this->comm_failures_++;
+    if (this->comm_failures_ >= MAX_FAILURES && !this->status_has_warning()) {
       this->status_set_warning("Communication failure");
-      ESP_LOGE(TAG, "Multiple consecutive communication failures (%u)", this->comm_failures_);
+      ESP_LOGE(TAG, "%u consecutive communication failures — reporting disconnected", this->comm_failures_);
     }
   }
 }

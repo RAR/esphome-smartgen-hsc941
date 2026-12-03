@@ -8,6 +8,8 @@
 #include <driver/gpio.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 #include <string>
 
 namespace esphome {
@@ -15,6 +17,13 @@ namespace smartgen_hsc941 {
 
 // Forward declaration
 class SmartgenHSC941;
+
+// How Modbus frames reach the controller.
+enum Transport : uint8_t {
+  TRANSPORT_UART = 0,          // Modbus RTU on a local RS485 UART
+  TRANSPORT_TCP = 1,           // Modbus TCP (MBAP header, no CRC) to a gateway/proxy
+  TRANSPORT_RTU_OVER_TCP = 2,  // Raw Modbus RTU frames (with CRC) tunnelled over TCP
+};
 
 class SmartgenButton : public button::Button, public Component {
  public:
@@ -40,6 +49,9 @@ class SmartgenHSC941 : public PollingComponent {
   void set_flow_control_pin(int pin) { this->flow_control_pin_ = pin; }
   void set_rs485_hw_mode(bool enabled) { this->rs485_hw_mode_ = enabled; }
   void set_uart_num(int num) { this->uart_num_ = num; }
+  void set_transport(Transport transport) { this->transport_ = transport; }
+  void set_host(const std::string &host) { this->host_ = host; }
+  void set_port(uint16_t port) { this->port_ = port; }
 
   // Component overrides
   void setup() override;
@@ -111,6 +123,7 @@ class SmartgenHSC941 : public PollingComponent {
   // Sensor accessors (for companion components: web, display)
   sensor::Sensor *get_gen_voltage_a_sensor() const { return this->gen_voltage_a_sensor_; }
   sensor::Sensor *get_gen_voltage_b_sensor() const { return this->gen_voltage_b_sensor_; }
+  sensor::Sensor *get_gen_voltage_c_sensor() const { return this->gen_voltage_c_sensor_; }
   sensor::Sensor *get_gen_frequency_sensor() const { return this->gen_frequency_sensor_; }
   sensor::Sensor *get_engine_speed_sensor() const { return this->engine_speed_sensor_; }
   sensor::Sensor *get_water_temp_sensor() const { return this->water_temp_sensor_; }
@@ -122,6 +135,8 @@ class SmartgenHSC941 : public PollingComponent {
   sensor::Sensor *get_charge_voltage_sensor() const { return this->charge_voltage_sensor_; }
   sensor::Sensor *get_phase_a_current_sensor() const { return this->phase_a_current_sensor_; }
   sensor::Sensor *get_phase_b_current_sensor() const { return this->phase_b_current_sensor_; }
+  sensor::Sensor *get_phase_c_current_sensor() const { return this->phase_c_current_sensor_; }
+  sensor::Sensor *get_phase_c_active_power_sensor() const { return this->phase_c_active_power_sensor_; }
   sensor::Sensor *get_phase_a_active_power_sensor() const { return this->phase_a_active_power_sensor_; }
   sensor::Sensor *get_phase_b_active_power_sensor() const { return this->phase_b_active_power_sensor_; }
   sensor::Sensor *get_gen_voltage_ab_sensor() const { return this->gen_voltage_ab_sensor_; }
@@ -269,10 +284,32 @@ class SmartgenHSC941 : public PollingComponent {
   uart_port_t uart_port_{UART_NUM_1};
   SemaphoreHandle_t bus_mutex_{nullptr};
 
-  // Communication helpers
-  void init_uart_();
-  bool send_and_receive_(uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
-  bool send_and_receive_locked_(uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
+  // TCP configuration / state (transport_ != TRANSPORT_UART)
+  Transport transport_{TRANSPORT_UART};
+  std::string host_;
+  uint16_t port_{502};
+  int sock_{-1};                // guarded by bus_mutex_
+  uint16_t transaction_id_{0};  // Modbus TCP transaction counter
+  bool is_tcp_() const { return this->transport_ != TRANSPORT_UART; }
+  bool tcp_connect_();
+  void tcp_close_();
+  bool tcp_send_(const uint8_t *data, size_t len);
+  // Reads up to max_len bytes, waiting at most timeout_ms for the first one.
+  // Returns the byte count, 0 on timeout, -1 if the connection was lost.
+  int tcp_recv_(uint8_t *data, size_t max_len, uint32_t timeout_ms);
+  // Reads exactly len bytes before start_ms + timeout_ms; false on timeout or loss.
+  bool tcp_recv_exact_(uint8_t *data, size_t len, uint32_t start_ms, uint32_t timeout_ms);
+  void tcp_drain_();
+
+  // Communication helpers.
+  // A request/response here is the Modbus frame WITHOUT transport framing:
+  // [unit address][function][data...] — no CRC and no MBAP header. The transport
+  // adds and checks those. expected_len is the length of a normal response in
+  // the same form; response[] must hold at least expected_len bytes.
+  bool init_uart_();
+  bool send_and_receive_(const uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
+  bool transact_rtu_(const uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
+  bool transact_mbap_(const uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
   bool read_coils_(uint16_t start_address, uint16_t quantity, uint8_t *coil_data, size_t *data_len);
   bool read_holding_registers_(uint16_t start_address, uint16_t quantity, uint16_t *reg_data);
   void set_flow_control_(bool transmit);
@@ -291,18 +328,23 @@ class SmartgenHSC941 : public PollingComponent {
   uint8_t comm_failures_{0};
   static const uint8_t MAX_FAILURES = 5;
 
-  // Background polling task
+  // Background polling task. The task fills a PollResult and hands it to the
+  // main loop under poll_mutex_, so a poll that starts while the loop is still
+  // publishing the previous one can't overwrite the data being read.
+  struct PollResult {
+    uint8_t coil_data[16];
+    size_t coil_data_len;
+    uint16_t reg_data[64];
+    bool coils_ok;
+    bool regs_ok;
+  };
   TaskHandle_t poll_task_{nullptr};
+  SemaphoreHandle_t poll_mutex_{nullptr};
   volatile bool poll_data_ready_{false};
-  volatile bool poll_success_{false};
-  uint8_t poll_coil_data_[16]{};
-  size_t poll_coil_data_len_{0};
-  uint16_t poll_reg_data_[64]{};
-  bool poll_coils_ok_{false};
-  bool poll_regs_ok_{false};
+  PollResult poll_result_{};
   static void poll_task_func_(void *arg);
   void do_poll_();
-  void process_poll_results_();
+  void process_poll_results_(const PollResult &result);
 
   // Async coil-write queue drained by the poll task (see queue_coil_write)
   QueueHandle_t coil_write_queue_{nullptr};
