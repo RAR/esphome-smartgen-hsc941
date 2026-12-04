@@ -34,6 +34,7 @@ enum class ExerciseState : uint8_t {
   COOLDOWN,       // Duration expired, opening transfer switch
   STOPPING,       // Sent stop, waiting for engine to spin down
   FAILED,         // Crank failure or shutdown detected — will auto-reset to IDLE
+  COMMS_LOST,     // Link to the controller dropped mid-run — waiting to recover the engine
 };
 
 struct ExerciseConfig {
@@ -219,6 +220,7 @@ class SmartgenHSC941Web : public Component {
   bool exercise_triggered_today_{false};
   uint8_t exercise_last_trigger_day_{255};
   bool exercise_start_cmd_sent_{false}; // start coil already sent this STARTING phase
+  bool exercise_aborting_{false};       // shutting down after a comms loss: ends in FAILED, not "complete"
 
   void load_exercise_config_();
   void save_exercise_config_();

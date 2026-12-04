@@ -284,7 +284,7 @@ bool SmartgenHSC941::tcp_connect_() {
 #ifdef USE_NETWORK
   if (!network::is_connected()) {
     ESP_LOGD(TAG, "Network not connected yet — skipping connect to %s:%u", this->host_.c_str(), this->port_);
-    return false;
+    return this->fail_(LINK_NO_NETWORK);
   }
 #endif
 
@@ -300,14 +300,14 @@ bool SmartgenHSC941::tcp_connect_() {
     ESP_LOGW(TAG, "Could not resolve %s (error %d)", this->host_.c_str(), rc);
     if (res != nullptr)
       freeaddrinfo(res);
-    return false;
+    return this->fail_(LINK_GATEWAY_UNREACHABLE);
   }
 
   int sock = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
   if (sock < 0) {
     ESP_LOGW(TAG, "socket() failed: errno %d", errno);
     freeaddrinfo(res);
-    return false;
+    return this->fail_(LINK_GATEWAY_UNREACHABLE);
   }
 
   // Non-blocking for the socket's whole life: every wait goes through select()
@@ -330,7 +330,7 @@ bool SmartgenHSC941::tcp_connect_() {
     if (err != 0) {
       ESP_LOGW(TAG, "Connect to %s:%u failed: errno %d", this->host_.c_str(), this->port_, err);
       close(sock);
-      return false;
+      return this->fail_(LINK_GATEWAY_UNREACHABLE);
     }
   }
 
@@ -355,7 +355,7 @@ bool SmartgenHSC941::tcp_send_(const uint8_t *data, size_t len) {
       continue;
     ESP_LOGW(TAG, "TCP send failed (errno %d) — closing connection", errno);
     this->tcp_close_();
-    return false;
+    return this->fail_(LINK_GATEWAY_UNREACHABLE);
   }
   return true;
 }
@@ -370,6 +370,7 @@ int SmartgenHSC941::tcp_recv_(uint8_t *data, size_t max_len, uint32_t timeout_ms
     return 0;
   ESP_LOGW(TAG, "TCP connection lost (%s) — closing", n == 0 ? "closed by peer" : "recv error");
   this->tcp_close_();
+  this->txn_error_ = LINK_GATEWAY_UNREACHABLE;
   return -1;
 }
 
@@ -409,11 +410,12 @@ bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
                                         uint8_t *response, size_t *resp_len,
                                         size_t expected_len) {
   *resp_len = 0;
+  this->txn_error_ = LINK_OK;
 
   // Acquire bus mutex — prevents poll/command collision across tasks
   if (this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(BUS_MUTEX_TIMEOUT_MS)) != pdTRUE) {
     ESP_LOGW(TAG, "Bus mutex timeout — another transaction in progress");
-    return false;
+    return this->fail_(LINK_BUSY);
   }
 
   bool success;
@@ -493,7 +495,7 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
       // A silent TCP peer may be a dead connection — start fresh next time.
       if (tcp)
         this->tcp_close_();
-      return false;
+      return this->fail_(total_read == 0 ? LINK_NO_RESPONSE : LINK_BAD_RESPONSE);
     }
 
     if (tcp) {
@@ -523,7 +525,7 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
       uint16_t received_crc = (uint16_t)(frame[4] << 8) | frame[3];
       if (received_crc == crc16_(frame, 3)) {
         ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", frame[1], frame[2]);
-        return false;
+        return this->fail_(exception_error_(frame[2]));
       }
     }
   }
@@ -533,13 +535,13 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
   uint16_t calculated_crc = crc16_(frame, total_read - 2);
   if (received_crc != calculated_crc) {
     ESP_LOGW(TAG, "CRC mismatch: received=0x%04X, calculated=0x%04X", received_crc, calculated_crc);
-    return false;
+    return this->fail_(LINK_BAD_RESPONSE);
   }
 
   // Verify slave address
   if (frame[0] != this->address_) {
     ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, frame[0]);
-    return false;
+    return this->fail_(LINK_BAD_RESPONSE);
   }
 
   memcpy(response, frame, expected_len);
@@ -583,6 +585,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
         ESP_LOGW(TAG, "Modbus TCP response timeout");
         // A silent peer may be a dead connection — start fresh next time.
         this->tcp_close_();
+        this->txn_error_ = LINK_GATEWAY_SILENT;
       }
       return false;
     }
@@ -629,7 +632,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
 
     if (response[1] & 0x80) {
       ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", response[1], response[2]);
-      return false;
+      return this->fail_(exception_error_(response[2]));
     }
     if (response[0] != this->address_) {
       ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, response[0]);
@@ -1240,6 +1243,7 @@ void SmartgenHSC941::do_poll_() {
     result.coils_ok = true;
   } else {
     ESP_LOGW(TAG, "Failed to read coils %u-%u", POLL_COIL_START, POLL_COIL_START + POLL_COIL_COUNT - 1);
+    result.error = this->txn_error_;
   }
   vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
 
@@ -1250,7 +1254,12 @@ void SmartgenHSC941::do_poll_() {
   } else {
     ESP_LOGW(TAG, "Failed to read holding registers 0x%04X-0x%04X", POLL_REG_START,
              POLL_REG_START + POLL_REG_COUNT - 1);
+    result.error = this->txn_error_;
   }
+  // A reply that framed correctly but had the wrong function code or byte
+  // count fails above the transport, which leaves no reason behind.
+  if (!result.coils_ok && !result.regs_ok && result.error == LINK_OK)
+    result.error = LINK_BAD_RESPONSE;
 
   // Hand the result to the main loop
   if (this->poll_mutex_) xSemaphoreTake(this->poll_mutex_, portMAX_DELAY);
@@ -1300,6 +1309,30 @@ void SmartgenHSC941::loop() {
   this->process_poll_results_(result);
 }
 
+const char *SmartgenHSC941::link_error_text(LinkError error) {
+  switch (error) {
+    case LINK_OK:
+      return "";
+    case LINK_NO_NETWORK:
+      return "No network";
+    case LINK_GATEWAY_UNREACHABLE:
+      return "Gateway unreachable";
+    case LINK_GATEWAY_SILENT:
+      return "Gateway not responding";
+    case LINK_NO_RESPONSE:
+      return "No reply from controller";
+    case LINK_CONTROLLER_SILENT:
+      return "Gateway up, controller silent";
+    case LINK_EXCEPTION:
+      return "Controller rejected request";
+    case LINK_BAD_RESPONSE:
+      return "Garbled reply";
+    case LINK_BUSY:
+      return "Bus busy";
+  }
+  return "";
+}
+
 void SmartgenHSC941::process_poll_results_(const PollResult &result) {
   if (result.coils_ok) {
     this->process_coil_data_(result.coil_data, result.coil_data_len, POLL_COIL_START, POLL_COIL_COUNT);
@@ -1315,15 +1348,18 @@ void SmartgenHSC941::process_poll_results_(const PollResult &result) {
   if (result.coils_ok || result.regs_ok) {
     this->comm_failures_ = 0;
     this->has_data_ = true;
+    this->link_error_ = LINK_OK;
     this->status_clear_warning();
   } else {
     // Saturate: letting the uint8_t wrap would report "connected" again after
     // 256 failed polls.
     if (this->comm_failures_ < MAX_FAILURES)
       this->comm_failures_++;
+    this->link_error_ = result.error;
     if (this->comm_failures_ >= MAX_FAILURES && !this->status_has_warning()) {
       this->status_set_warning("Communication failure");
-      ESP_LOGE(TAG, "%u consecutive communication failures — reporting disconnected", this->comm_failures_);
+      ESP_LOGE(TAG, "%u consecutive communication failures — reporting disconnected (%s)", this->comm_failures_,
+               this->get_link_error_text());
     }
   }
 }
@@ -1499,7 +1535,9 @@ void SmartgenHSC941::build_binary_sensors_json(std::string &out) {
 void SmartgenHSC941::build_status_json(std::string &out) {
   out += "{\"connected\":";
   out += this->is_connected() ? "true" : "false";
-  out += ",\"sensors\":";
+  out += ",\"link_error\":\"";
+  out += this->get_link_error_text();
+  out += "\",\"sensors\":";
   this->build_sensors_json(out);
   out += ",\"binary\":";
   this->build_binary_sensors_json(out);

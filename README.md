@@ -169,7 +169,7 @@ Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-re
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/` | Dashboard HTML page |
-| `GET` | `/api/status` | Full JSON status (sensors + binary sensors + connection state) |
+| `GET` | `/api/status` | Full JSON status (sensors + binary sensors + connection state; `link_error` gives the reason when offline) |
 | `POST` | `/api/command` | Send coil command. Body: `{"coil": N}` where N is 0,1,3,4,5,6,7 |
 
 **Coil command values:**
@@ -212,7 +212,7 @@ smartgen_hsc941_display:
 
 Behaviour worth knowing:
 
-- **Stale data is never shown.** Until the first successful poll, and whenever the controller stops answering, values show `--`, the control buttons are disabled and the header shows "Connecting" / "Disconnected".
+- **Stale data is never shown.** Until the first successful poll, and whenever the controller stops answering, values show `--`, the control buttons are disabled and the header shows "Connecting" or the reason it is offline ("No gateway", "No controller", "No network", "Bad reply"). The full reason is shown in a toast when the link drops, and in the web dashboard's OFFLINE badge and event log.
 - **Every control button asks for confirmation** (the prompt closes itself after 15 s), then a toast reports whether the controller accepted the command. Start and the transfer buttons are only enabled in Manual mode.
 - **The Alarms list names each active shutdown and warning** straight from the controller's status coils, whether or not the matching binary sensor is configured in YAML.
 - **Gauges change colour out of range** (amber, then red): voltage ±5 % / ±10 % and frequency ±1 Hz / ±3 Hz of nominal while running, load ≥85 % / >100 %, fuel <25 % / <10 %, coolant ≥95 °C / ≥105 °C, oil pressure <150 kPa / <100 kPa while running, battery <12.0 V / <11.5 V or >15.5 V (doubled on 24 V systems).

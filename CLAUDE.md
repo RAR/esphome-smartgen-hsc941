@@ -16,7 +16,13 @@ esphome run smartgen_hsc941.yaml        # compile + flash + monitor
 esphome logs smartgen_hsc941.yaml       # serial/network log monitor
 ```
 
-There are no tests, linters, or CI pipelines in this repo.
+The hub's TCP transports have a host test that needs only `g++` and `python3`:
+
+```bash
+tests/host/run.sh    # builds the hub against stub headers (ASan/UBSan), runs it against a fake gateway
+```
+
+Run it after touching `smartgen_hsc941.cpp`. There are no linters or CI pipelines, and nothing tests the UART path, the web component or the display.
 
 ## Architecture
 
@@ -29,7 +35,7 @@ Three ESPHome components, all under `components/`:
 - **`button.py`** — 7 remote control buttons via coil writes (start, stop, auto, manual, gen switch, fault reset)
 - **`smartgen_hsc941.h/.cpp`** — C++ implementation: UART init, TCP transport (lwIP sockets), CRC-16 / MBAP framing, Modbus FC01/FC03/FC05, background poll task, async coil-write queue, FreeRTOS mutexes
 
-The hub reads 88 coils (addresses 0–87) and 59 holding registers (0x0007–0x0041) each update cycle (default 5s). After 5 consecutive failures it reports disconnected.
+The hub reads 88 coils (addresses 0–87) and 59 holding registers (0x0007–0x0041) each update cycle (default 5s). After 5 consecutive failures it reports disconnected; `get_link_error()` says why (gateway unreachable vs. controller not answering). `is_online()` tolerates a few missed polls, `has_fresh_data()` does not — use the latter before acting on a reading.
 
 Transport is chosen in YAML: `tx_pin`/`rx_pin` (local RS485 UART; `rs485_hw_mode: true` on the P4 panel) **or** `host` (+ `port`, `protocol: tcp | rtu_over_tcp`). Request builders (`read_coils_`, `read_holding_registers_`, `write_coil`) work on unframed `[unit][function][data]` buffers; `transact_rtu_` (UART and RTU-over-TCP) and `transact_mbap_` (Modbus TCP) add and check the framing. All Modbus I/O runs on the poll task or the HTTP task under `bus_mutex_` — never on the main loop (use `queue_coil_write()` there).
 

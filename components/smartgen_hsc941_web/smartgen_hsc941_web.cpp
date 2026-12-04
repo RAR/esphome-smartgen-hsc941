@@ -916,7 +916,7 @@ function update(d){
  // Connection
  const cb=document.getElementById('connBadge');
  if(d.connected){cb.textContent='ONLINE';cb.className='badge badge-conn';}
- else{cb.textContent='OFFLINE';cb.className='badge badge-disc';}
+ else{cb.textContent=d.link_error?'OFFLINE: '+d.link_error:'OFFLINE';cb.className='badge badge-disc';}
  // Mode
  const mb=document.getElementById('modeBadge');const b=d.binary||{};
  if(b.auto_mode){mb.textContent='AUTO';mb.className='badge badge-auto';}
@@ -1138,10 +1138,11 @@ function updateExStatus(d){
   document.getElementById('exRunBtn').style.display='';
   document.getElementById('exStopBtn').style.display='none';
  } else if(active){
-  let txt=d.state.charAt(0).toUpperCase()+d.state.slice(1);
+  const lost=d.state==='comms_lost';
+  let txt=lost?'Communication lost - will stop the engine when the controller is back':d.state.charAt(0).toUpperCase()+d.state.slice(1);
   if(d.remaining>0)txt+=' ('+Math.floor(d.remaining/60)+'m '+String(d.remaining%60).padStart(2,'0')+'s remaining)';
   stEl.textContent=txt;
-  stEl.style.color='var(--green)';
+  stEl.style.color=lost?'var(--red)':'var(--green)';
   document.getElementById('exRunBtn').style.display='none';
   document.getElementById('exStopBtn').style.display='';
  } else {
@@ -2242,7 +2243,13 @@ void SmartgenHSC941Web::check_alarm_transitions_() {
 
   // Connection state change
   if (connected != this->prev_connected_) {
-    this->log_event(connected ? "Controller communication restored" : "Controller communication lost");
+    if (connected) {
+      this->log_event("Controller communication restored");
+    } else {
+      char msg[80];
+      snprintf(msg, sizeof(msg), "Controller communication lost: %s", this->controller_->get_link_error_text());
+      this->log_event(msg);
+    }
     this->prev_connected_ = connected;
   }
 
@@ -2622,7 +2629,9 @@ uint32_t SmartgenHSC941Web::get_exercise_remaining_sec() const {
 
 void SmartgenHSC941Web::check_exercise_schedule_() {
   if (!this->exercise_cfg_.enabled) return;
-  if (!this->controller_ || !this->controller_->is_connected()) return;
+  // Needs a current reading: the "engine already running" guard below is
+  // meaningless on stale or missing data.
+  if (!this->controller_ || !this->controller_->has_fresh_data()) return;
 
   time_t now_t = time(nullptr);
   if (now_t < 1704067200) return;  // Time not synced yet (before 2024-01-01)
@@ -2669,6 +2678,7 @@ void SmartgenHSC941Web::start_exercise_() {
 
   this->exercise_fail_reason_.clear();
   this->exercise_start_cmd_sent_ = false;
+  this->exercise_aborting_ = false;
 
   // Switch to manual mode first. The exercise state machine advances off the
   // main loop and gates on sensor state (RPM, shutdown flags), not on the write
@@ -2694,6 +2704,28 @@ void SmartgenHSC941Web::exercise_step_() {
     this->exercise_state_ = ExerciseState::IDLE;
     return;
   }
+
+  // Every active phase below decides from the controller's readings and acts
+  // by queueing coil writes. With the link down the readings are stale and the
+  // writes are lost, so carrying on would end with "Exercise complete" while
+  // the engine is still running in manual mode with nothing left to stop it.
+  const bool active = this->exercise_state_ == ExerciseState::STARTING ||
+                      this->exercise_state_ == ExerciseState::RUNNING ||
+                      this->exercise_state_ == ExerciseState::COOLDOWN ||
+                      this->exercise_state_ == ExerciseState::STOPPING;
+  if (active && !this->controller_->is_online()) {
+    ESP_LOGW(TAG, "Exercise: controller link lost (%s), holding until it returns",
+             this->controller_->get_link_error_text());
+    this->log_event("Exercise interrupted: communication lost");
+    this->exercise_fail_reason_ = "Communication lost";
+    this->exercise_state_ = ExerciseState::COMMS_LOST;
+    this->exercise_phase_start_ = millis();
+    return;
+  }
+  // A missed poll or two is not a lost link yet, but the readings are not
+  // current either: wait for the next good poll before deciding anything.
+  if (active && !this->controller_->has_fresh_data())
+    return;
 
   uint32_t phase_elapsed = millis() - this->exercise_phase_start_;
 
@@ -2825,9 +2857,33 @@ void SmartgenHSC941Web::exercise_step_() {
           ESP_LOGW(TAG, "Exercise: engine still running after stop timeout, forcing auto mode");
         }
         this->controller_->queue_coil_write(3, true);  // Auto mode
-        this->exercise_state_ = ExerciseState::IDLE;
-        this->log_event("Exercise complete");
-        ESP_LOGI(TAG, "Exercise: complete, returned to auto mode");
+        if (this->exercise_aborting_) {
+          this->exercise_aborting_ = false;
+          this->exercise_state_ = ExerciseState::FAILED;
+          this->exercise_phase_start_ = millis();
+          this->log_event("Exercise FAILED: communication lost (engine stopped, auto mode)");
+          ESP_LOGW(TAG, "Exercise: aborted after comms loss, returned to auto mode");
+        } else {
+          this->exercise_state_ = ExerciseState::IDLE;
+          this->log_event("Exercise complete");
+          ESP_LOGI(TAG, "Exercise: complete, returned to auto mode");
+        }
+      }
+      break;
+
+    case ExerciseState::COMMS_LOST:
+      // Stay here for as long as it takes: this state is the only thing that
+      // still remembers the engine was started by us. Once a fresh poll is in,
+      // run the normal shutdown (open the transfer switch, wait, stop, auto).
+      if (this->controller_->has_fresh_data()) {
+        ESP_LOGW(TAG, "Exercise: controller link restored, shutting the exercise down");
+        this->log_event("Exercise: link restored, stopping engine");
+        if (this->exercise_cfg_.load_transfer) {
+          this->controller_->queue_coil_write(5, true);  // Gen switch off
+        }
+        this->exercise_aborting_ = true;
+        this->exercise_state_ = ExerciseState::COOLDOWN;
+        this->exercise_phase_start_ = millis();
       }
       break;
 
@@ -2847,6 +2903,16 @@ void SmartgenHSC941Web::exercise_step_() {
 void SmartgenHSC941Web::stop_exercise_() {
   if (this->exercise_state_ == ExerciseState::IDLE ||
       this->exercise_state_ == ExerciseState::FAILED) return;
+  // With the link down the stop cannot be delivered. Keep waiting in
+  // COMMS_LOST, which stops the engine as soon as the controller is back.
+  if (this->exercise_state_ == ExerciseState::COMMS_LOST) return;
+  if (this->controller_ && !this->controller_->is_online()) {
+    this->log_event("Exercise stop requested: controller offline");
+    this->exercise_fail_reason_ = "Communication lost";
+    this->exercise_state_ = ExerciseState::COMMS_LOST;
+    this->exercise_phase_start_ = millis();
+    return;
+  }
   ESP_LOGW(TAG, "Exercise manually stopped");
   this->log_event("Exercise manually stopped");
 
@@ -2859,6 +2925,7 @@ void SmartgenHSC941Web::stop_exercise_() {
     this->controller_->write_coil(1, true);  // Stop engine
     this->controller_->write_coil(3, true);  // Auto mode
   }
+  this->exercise_aborting_ = false;
   this->exercise_state_ = ExerciseState::IDLE;
 }
 
@@ -3330,6 +3397,7 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_get_(httpd_req_t *req) {
     case ExerciseState::COOLDOWN: state_str = "cooldown"; break;
     case ExerciseState::STOPPING: state_str = "stopping"; break;
     case ExerciseState::FAILED:   state_str = "failed"; break;
+    case ExerciseState::COMMS_LOST: state_str = "comms_lost"; break;
     default: break;
   }
 
@@ -3375,7 +3443,9 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
   if (strstr(body, "\"action\"") != nullptr && strstr(body, "\"stop\"") != nullptr) {
     self->stop_exercise_();
     httpd_resp_set_type(req, "application/json");
-    const char *r = R"({"ok":true,"msg":"Exercise stopped"})";
+    const char *r = self->get_exercise_state() == ExerciseState::COMMS_LOST
+                        ? R"({"ok":false,"error":"Controller offline - engine will be stopped when it is back"})"
+                        : R"({"ok":true,"msg":"Exercise stopped"})";
     return httpd_resp_send(req, r, strlen(r));
   }
 
@@ -3389,10 +3459,10 @@ esp_err_t SmartgenHSC941Web::handle_api_exercise_post_(httpd_req_t *req) {
     // Same guards as the scheduler: an exercise run ends by opening the
     // transfer switch and stopping the engine, which must not happen to a
     // generator that is already running for another reason (e.g. an outage).
-    if (self->controller_ == nullptr || !self->controller_->is_connected() ||
+    if (self->controller_ == nullptr || !self->controller_->has_fresh_data() ||
         self->controller_->is_engine_running()) {
       httpd_resp_set_type(req, "application/json");
-      const char *r = (self->controller_ != nullptr && self->controller_->is_connected())
+      const char *r = (self->controller_ != nullptr && self->controller_->has_fresh_data())
                           ? R"({"ok":false,"error":"Engine is already running"})"
                           : R"({"ok":false,"error":"Controller not connected"})";
       return httpd_resp_send(req, r, strlen(r));

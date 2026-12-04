@@ -783,8 +783,39 @@ void SmartgenHSC941Display::update_status_bar_() {
   if (!this->hub_)
     return;
 
-  // Controller link
+  // Controller link. The header badge is narrow, so it gets a short form of
+  // the reason; the full text goes in a toast when the link drops.
+  const smartgen_hsc941::LinkError link_error = this->hub_->get_link_error();
   const char *link_text = LV_SYMBOL_CLOSE " Disconnected";
+  switch (link_error) {
+    case smartgen_hsc941::LINK_NO_NETWORK:
+      link_text = LV_SYMBOL_CLOSE " No network";
+      break;
+    case smartgen_hsc941::LINK_GATEWAY_UNREACHABLE:
+    case smartgen_hsc941::LINK_GATEWAY_SILENT:
+      link_text = LV_SYMBOL_CLOSE " No gateway";
+      break;
+    case smartgen_hsc941::LINK_NO_RESPONSE:
+    case smartgen_hsc941::LINK_CONTROLLER_SILENT:
+      link_text = LV_SYMBOL_CLOSE " No controller";
+      break;
+    case smartgen_hsc941::LINK_BAD_RESPONSE:
+      link_text = LV_SYMBOL_CLOSE " Bad reply";
+      break;
+    default:
+      break;
+  }
+  static bool was_connected = true;
+  static smartgen_hsc941::LinkError toasted_error = smartgen_hsc941::LINK_OK;
+  const bool connected = this->hub_->is_connected();
+  if (!connected && (was_connected || link_error != toasted_error) && link_error != smartgen_hsc941::LINK_OK) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "Link lost: %s", this->hub_->get_link_error_text());
+    toast(buf, 0xb91c1c);
+    toasted_error = link_error;
+  }
+  was_connected = connected;
+
   uint32_t link_color = COLOR_BAD;
   if (this->live_) {
     link_text = LV_SYMBOL_OK " Connected";

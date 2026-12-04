@@ -27,6 +27,20 @@ enum Transport : uint8_t {
   TRANSPORT_RTU_OVER_TCP = 2,  // Raw Modbus RTU frames (with CRC) tunnelled over TCP
 };
 
+// Why the last poll failed. Lets the UIs tell "gateway unreachable" apart from
+// "gateway fine, controller not answering it".
+enum LinkError : uint8_t {
+  LINK_OK = 0,
+  LINK_NO_NETWORK,            // TCP: this device has no network yet
+  LINK_GATEWAY_UNREACHABLE,   // TCP: resolve/connect/send failed or peer closed
+  LINK_GATEWAY_SILENT,        // Modbus TCP: connected, but no reply at all
+  LINK_NO_RESPONSE,           // UART / RTU-over-TCP: nothing came back
+  LINK_CONTROLLER_SILENT,     // gateway exception 0x0A/0x0B: its serial side got no reply
+  LINK_EXCEPTION,             // controller answered with a Modbus exception
+  LINK_BAD_RESPONSE,          // CRC, address or length wrong
+  LINK_BUSY,                  // bus mutex timeout
+};
+
 class SmartgenButton : public button::Button, public Component {
  public:
   void set_parent(SmartgenHSC941 *parent) { this->parent_ = parent; }
@@ -88,6 +102,13 @@ class SmartgenHSC941 : public PollingComponent {
   // True once at least one poll has succeeded and the link has not been lost
   // since — i.e. the published values are current enough to show.
   bool is_online() const { return this->has_data_ && this->is_connected(); }
+  // True only while the most recent poll succeeded. Stricter than is_online(),
+  // which tolerates a few misses: use it before acting on a reading.
+  bool has_fresh_data() const { return this->has_data_ && this->comm_failures_ == 0; }
+  // Reason the most recent poll failed (LINK_OK after a good one).
+  LinkError get_link_error() const { return this->link_error_; }
+  static const char *link_error_text(LinkError error);
+  const char *get_link_error_text() const { return link_error_text(this->link_error_); }
 
   // Raw state of a status coil (protocol Table 3, addresses 0-87) from the
   // last successful poll, whether or not a binary sensor is configured for it.
@@ -351,6 +372,15 @@ class SmartgenHSC941 : public PollingComponent {
   bool coils_valid_{false};
   uint8_t coil_snapshot_[COIL_SNAPSHOT_SIZE]{};
   uint8_t comm_failures_{0};
+  LinkError link_error_{LINK_OK};           // main loop: reason for the last failed poll
+  volatile LinkError txn_error_{LINK_OK};   // bus task: reason the last transaction failed
+  bool fail_(LinkError error) {
+    this->txn_error_ = error;
+    return false;
+  }
+  static LinkError exception_error_(uint8_t code) {
+    return (code == 0x0A || code == 0x0B) ? LINK_CONTROLLER_SILENT : LINK_EXCEPTION;
+  }
   static const uint8_t MAX_FAILURES = 5;
 
   // Background polling task. The task fills a PollResult and hands it to the
@@ -362,6 +392,7 @@ class SmartgenHSC941 : public PollingComponent {
     uint16_t reg_data[64];
     bool coils_ok;
     bool regs_ok;
+    LinkError error;
   };
   TaskHandle_t poll_task_{nullptr};
   SemaphoreHandle_t poll_mutex_{nullptr};
