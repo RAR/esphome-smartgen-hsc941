@@ -1,10 +1,11 @@
 #include "smartgen_hsc941_display.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
-#include <cstdio>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
-#include <functional>
 #include <string>
 
 namespace esphome {
@@ -12,90 +13,432 @@ namespace smartgen_hsc941_display {
 
 static const char *const TAG = "smartgen_hsc941_display";
 
+// Palette (matches the web dashboard)
+static const uint32_t COLOR_OK = 0x22c55e;
+static const uint32_t COLOR_WARN = 0xf59e0b;
+static const uint32_t COLOR_BAD = 0xef4444;
+static const uint32_t COLOR_MUTED = 0x6b7394;
+static const uint32_t COLOR_PANEL = 0x282b30;
+
+static const char *const NO_VALUE = "--";
+
 // True when the sensor exists and holds a real reading. The hub publishes NaN
 // for the controller's "no data" sentinels, which would print as "nan" and is
 // undefined behaviour when cast to int for an arc.
 static inline bool has_value(sensor::Sensor *s) { return s != nullptr && s->has_state() && !std::isnan(s->state); }
 
-// Static hub pointer for C button callbacks
-static smartgen_hsc941::SmartgenHSC941 *s_hub = nullptr;
-
-// Button event callbacks — these fire inside ui_tick() on the main loop, so
-// queue the write (non-blocking) rather than stalling the loop up to ~2.5 s.
-static void btn_start_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(0, true); }
-static void btn_stop_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(1, true); }
-static void btn_auto_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(3, true); }
-static void btn_manual_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(4, true); }
-static void btn_xfer_on_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(6, true); }
-static void btn_xfer_off_cb(lv_event_t *e) { if (s_hub) s_hub->queue_coil_write(5, true); }
-
-static void pulse_anim_cb(void *obj, int32_t v) {
-  lv_obj_set_style_outline_opa((lv_obj_t *)obj, (lv_opa_t)v, 0);
+// ============================================================
+//  Change-only setters
+//  LVGL invalidates (and redraws) a widget on every set call, even when the
+//  value is the same. The UI refreshes once a second and most values don't
+//  change between refreshes, so only touch a widget when something differs.
+// ============================================================
+static void set_text(lv_obj_t *label, const char *text) {
+  if (strcmp(lv_label_get_text(label), text) != 0)
+    lv_label_set_text(label, text);
 }
 
+static void set_textf(lv_obj_t *label, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void set_textf(lv_obj_t *label, const char *fmt, ...) {
+  char buf[48];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  set_text(label, buf);
+}
+
+static void set_text_color(lv_obj_t *obj, lv_color_t color) {
+  if (!lv_color_eq(lv_obj_get_style_text_color(obj, LV_PART_MAIN), color))
+    lv_obj_set_style_text_color(obj, color, LV_PART_MAIN);
+}
+
+static void set_border_color(lv_obj_t *obj, lv_color_t color) {
+  if (!lv_color_eq(lv_obj_get_style_border_color(obj, LV_PART_MAIN), color))
+    lv_obj_set_style_border_color(obj, color, LV_PART_MAIN);
+}
+
+static void set_arc_color(lv_obj_t *arc, lv_color_t color) {
+  if (!lv_color_eq(lv_obj_get_style_arc_color(arc, LV_PART_INDICATOR), color))
+    lv_obj_set_style_arc_color(arc, color, LV_PART_INDICATOR);
+}
+
+static void set_hidden(lv_obj_t *obj, bool hidden) {
+  if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) == hidden)
+    return;
+  if (hidden)
+    lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+  else
+    lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void set_enabled(lv_obj_t *btn, bool enabled) {
+  if (lv_obj_has_state(btn, LV_STATE_DISABLED) != enabled)
+    return;  // already in the requested state
+  if (enabled) {
+    lv_obj_remove_state(btn, LV_STATE_DISABLED);
+    lv_obj_set_style_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
+  } else {
+    lv_obj_add_state(btn, LV_STATE_DISABLED);
+    lv_obj_set_style_opa(btn, LV_OPA_40, LV_PART_MAIN);
+  }
+}
+
+// Steady highlight for the button matching the controller's current state. A
+// static outline (rather than a looping animation) lets the screen go idle.
 static void set_btn_active(lv_obj_t *btn, bool active) {
-  bool currently_active = lv_anim_get(btn, pulse_anim_cb) != NULL;
+  int32_t width = active ? 3 : 0;
+  if (lv_obj_get_style_outline_width(btn, LV_PART_MAIN) == width)
+    return;
+  if (active) {
+    lv_obj_set_style_outline_color(btn, lv_obj_get_style_border_color(btn, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_outline_pad(btn, 2, LV_PART_MAIN);
+    lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
+  }
+  lv_obj_set_style_outline_width(btn, width, LV_PART_MAIN);
+}
 
-  if (active && !currently_active) {
-    // Becoming active — set up outline and start animation
-    lv_color_t border_col = lv_obj_get_style_border_color(btn, LV_PART_MAIN);
-    lv_obj_set_style_outline_color(btn, border_col, 0);
-    lv_obj_set_style_outline_width(btn, 2, 0);
-    lv_obj_set_style_outline_pad(btn, 2, 0);
+// 0 = normal (the colour the widget was built with), 1 = caution, 2 = out of range
+static lv_color_t level_color(int level, lv_color_t normal) {
+  if (level >= 2)
+    return lv_color_hex(COLOR_BAD);
+  if (level == 1)
+    return lv_color_hex(COLOR_WARN);
+  return normal;
+}
 
+// Pulse the header badge border while a shutdown alarm is active — the one
+// animation kept, because it is the one state that should draw the eye.
+static void alarm_pulse_cb(void *obj, int32_t v) {
+  lv_obj_set_style_border_opa((lv_obj_t *) obj, (lv_opa_t) v, LV_PART_MAIN);
+}
+
+static void set_alarm_pulse(lv_obj_t *obj, bool on) {
+  bool running = lv_anim_get(obj, alarm_pulse_cb) != nullptr;
+  if (on && !running) {
     lv_anim_t a;
     lv_anim_init(&a);
-    lv_anim_set_var(&a, btn);
-    lv_anim_set_values(&a, LV_OPA_40, LV_OPA_COVER);
-    lv_anim_set_time(&a, 1000);
-    lv_anim_set_playback_time(&a, 1000);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_values(&a, LV_OPA_30, LV_OPA_COVER);
+    lv_anim_set_duration(&a, 600);
+    lv_anim_set_reverse_duration(&a, 600);
     lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
-    lv_anim_set_exec_cb(&a, pulse_anim_cb);
+    lv_anim_set_exec_cb(&a, alarm_pulse_cb);
     lv_anim_start(&a);
-  } else if (!active && currently_active) {
-    // Becoming inactive — stop animation and hide outline
-    lv_anim_delete(btn, pulse_anim_cb);
-    lv_obj_set_style_outline_width(btn, 0, 0);
-    lv_obj_set_style_outline_opa(btn, LV_OPA_TRANSP, 0);
+  } else if (!on && running) {
+    lv_anim_delete(obj, alarm_pulse_cb);
+    lv_obj_set_style_border_opa(obj, LV_OPA_COVER, LV_PART_MAIN);
   }
-  // If state unchanged, do nothing — let animation run undisturbed
 }
 
 // Create a full-width list row with the shared background style.
-// Caller applies its own text color afterwards.
 static lv_obj_t *add_list_item(lv_obj_t *list, const char *text) {
   lv_obj_t *item = lv_label_create(list);
   lv_label_set_text(item, text);
   lv_obj_set_width(item, LV_PCT(100));
-  lv_obj_set_style_bg_color(item, lv_color_hex(0x282b30), 0);
+  lv_obj_set_style_bg_color(item, lv_color_hex(COLOR_PANEL), 0);
   lv_obj_set_style_bg_opa(item, LV_OPA_COVER, 0);
   return item;
 }
 
+// ============================================================
+//  Toast — short message at the bottom of the screen
+// ============================================================
+static lv_obj_t *s_toast = nullptr;
+static uint32_t s_toast_until_ms = 0;
+static const uint32_t TOAST_MS = 3500;
+
+static void toast(const char *text, uint32_t color) {
+  if (s_toast == nullptr) {
+    s_toast = lv_label_create(lv_layer_top());
+    lv_obj_set_style_text_font(s_toast, &lv_font_montserrat_18, 0);
+    lv_obj_set_style_text_color(s_toast, lv_color_hex(0xffffff), 0);
+    lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_toast, 8, 0);
+    lv_obj_set_style_pad_hor(s_toast, 24, 0);
+    lv_obj_set_style_pad_ver(s_toast, 12, 0);
+    lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -24);
+  }
+  lv_label_set_text(s_toast, text);
+  lv_obj_set_style_bg_color(s_toast, lv_color_hex(color), 0);
+  lv_obj_remove_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
+  s_toast_until_ms = millis() + TOAST_MS;
+}
+
+static void toast_tick(uint32_t now) {
+  if (s_toast != nullptr && !lv_obj_has_flag(s_toast, LV_OBJ_FLAG_HIDDEN) &&
+      (int32_t)(now - s_toast_until_ms) >= 0)
+    lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ============================================================
+//  Commands — every control button asks for confirmation first
+// ============================================================
+struct CommandDef {
+  uint16_t coil;
+  const char *name;     // used in toasts: "<name>: sent" / "<name>: failed"
+  const char *title;
+  const char *message;
+  bool danger;          // red confirm button for actions that drop the load / stop the engine
+};
+
+static const CommandDef COMMANDS[] = {
+    {0, "Start", "Start engine", "Crank and start the generator now?", false},
+    {1, "Stop", "Stop engine", "Stop the generator?\nThe controller will go to Stop mode.", true},
+    {3, "Auto mode", "Auto mode", "Switch the controller to Auto mode?", false},
+    {4, "Manual mode", "Manual mode", "Switch the controller to Manual mode?", false},
+    {6, "Transfer on", "Transfer to generator", "Close the generator breaker\nand put the load on the generator?", false},
+    {5, "Transfer off", "Transfer off generator", "Open the generator breaker\nand take the load off the generator?", true},
+};
+
+static const CommandDef *find_command(uint16_t coil) {
+  for (const auto &cmd : COMMANDS) {
+    if (cmd.coil == coil)
+      return &cmd;
+  }
+  return nullptr;
+}
+
+// Static hub pointer for the C event callbacks
+static smartgen_hsc941::SmartgenHSC941 *s_hub = nullptr;
+
+static lv_obj_t *s_modal = nullptr;
+static const CommandDef *s_pending = nullptr;
+static uint32_t s_modal_until_ms = 0;
+static const uint32_t MODAL_TIMEOUT_MS = 15000;  // an unanswered prompt must not wait for a stray touch
+
+static void modal_close() {
+  if (s_modal != nullptr) {
+    // Async: this is called from the event handler of one of the modal's own buttons
+    lv_obj_delete_async(s_modal);
+    s_modal = nullptr;
+  }
+  s_pending = nullptr;
+}
+
+static void modal_cancel_cb(lv_event_t *e) { modal_close(); }
+
+static void modal_confirm_cb(lv_event_t *e) {
+  const CommandDef *cmd = s_pending;
+  modal_close();
+  if (cmd == nullptr || s_hub == nullptr)
+    return;
+  // Queued, not blocking: the write goes out on the hub's poll task and its
+  // outcome comes back through the coil-write callback (see setup()).
+  s_hub->queue_coil_write(cmd->coil, true);
+  char buf[48];
+  snprintf(buf, sizeof(buf), "%s: sending...", cmd->name);
+  toast(buf, 0x374151);
+}
+
+static lv_obj_t *modal_button(lv_obj_t *parent, const char *text, uint32_t color, lv_align_t align, lv_event_cb_t cb) {
+  lv_obj_t *btn = lv_button_create(parent);
+  lv_obj_set_size(btn, 200, 72);
+  lv_obj_align(btn, align, 0, 0);
+  lv_obj_set_style_bg_color(btn, lv_color_hex(color), 0);
+  lv_obj_set_style_radius(btn, 10, 0);
+  lv_obj_add_event_cb(btn, cb, LV_EVENT_CLICKED, nullptr);
+  lv_obj_t *label = lv_label_create(btn);
+  lv_label_set_text(label, text);
+  lv_obj_set_style_text_font(label, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(label, lv_color_hex(0xffffff), 0);
+  lv_obj_center(label);
+  return btn;
+}
+
+static void show_confirm(const CommandDef *cmd) {
+  if (s_modal != nullptr)
+    return;
+  s_pending = cmd;
+  s_modal_until_ms = millis() + MODAL_TIMEOUT_MS;
+
+  // Full-screen scrim on the top layer: dims the UI and swallows touches
+  s_modal = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(s_modal);
+  lv_obj_set_size(s_modal, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_bg_color(s_modal, lv_color_hex(0x000000), 0);
+  lv_obj_set_style_bg_opa(s_modal, LV_OPA_60, 0);
+  lv_obj_add_flag(s_modal, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(s_modal, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t *panel = lv_obj_create(s_modal);
+  lv_obj_set_size(panel, 520, 280);
+  lv_obj_center(panel);
+  lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(panel, lv_color_hex(COLOR_PANEL), 0);
+  lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_color(panel, lv_color_hex(cmd->danger ? COLOR_BAD : COLOR_OK), 0);
+  lv_obj_set_style_border_width(panel, 2, 0);
+  lv_obj_set_style_radius(panel, 14, 0);
+  lv_obj_set_style_pad_all(panel, 24, 0);
+
+  lv_obj_t *title = lv_label_create(panel);
+  lv_label_set_text(title, cmd->title);
+  lv_obj_set_style_text_font(title, &lv_font_montserrat_18, 0);
+  lv_obj_set_style_text_color(title, lv_color_hex(0xffffff), 0);
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 0);
+
+  lv_obj_t *msg = lv_label_create(panel);
+  lv_label_set_text(msg, cmd->message);
+  lv_obj_set_style_text_font(msg, &lv_font_montserrat_16, 0);
+  lv_obj_set_style_text_color(msg, lv_color_hex(0xd3d3d3), 0);
+  lv_obj_set_style_text_align(msg, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_width(msg, LV_PCT(100));
+  lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, 52);
+
+  modal_button(panel, "Cancel", 0x4b5563, LV_ALIGN_BOTTOM_LEFT, modal_cancel_cb);
+  modal_button(panel, "Confirm", cmd->danger ? 0xdc2626 : 0x16a34a, LV_ALIGN_BOTTOM_RIGHT, modal_confirm_cb);
+}
+
+static void modal_tick(uint32_t now) {
+  if (s_modal != nullptr && (int32_t)(now - s_modal_until_ms) >= 0)
+    modal_close();
+}
+
+// Control buttons fire inside ui_tick() on the main loop; user data is the CommandDef
+static void command_button_cb(lv_event_t *e) {
+  show_confirm(static_cast<const CommandDef *>(lv_event_get_user_data(e)));
+}
+
+// ============================================================
+//  Alarm table — status coils from protocol Table 3
+// ============================================================
+struct AlarmDef {
+  uint8_t coil;
+  bool shutdown;  // true = shutdown alarm (red), false = warning (amber)
+  const char *text;
+};
+
+static const AlarmDef ALARMS[] = {
+    {8, true, "Emergency stop"},
+    {48, true, "Emergency stop input active"},
+    {9, true, "Overspeed shutdown"},
+    {10, true, "Underspeed shutdown"},
+    {11, true, "Loss of speed signal shutdown"},
+    {12, true, "Generator over-frequency shutdown"},
+    {13, true, "Generator under-frequency shutdown"},
+    {14, true, "Generator over-voltage shutdown"},
+    {15, true, "Generator under-voltage shutdown"},
+    {16, true, "Generator over-current shutdown"},
+    {17, true, "Crank failure"},
+    {64, true, "High temperature shutdown"},
+    {18, true, "High temperature shutdown (input)"},
+    {65, true, "Low oil pressure shutdown"},
+    {19, true, "Low oil pressure shutdown (input)"},
+    {20, true, "No generation shutdown"},
+    {21, true, "External shutdown input"},
+    {22, true, "Low fuel level shutdown (input)"},
+    {23, true, "Low coolant level shutdown (input)"},
+    {46, true, "Low engine oil level shutdown (input)"},
+    {40, true, "Aux sensor shutdown"},
+    {44, true, "Temperature sensor open shutdown"},
+    {45, true, "Oil pressure sensor open shutdown"},
+    {47, true, "Aux sensor open shutdown"},
+    {80, false, "High temperature warning"},
+    {24, false, "High temperature warning (input)"},
+    {81, false, "Low oil pressure warning"},
+    {25, false, "Low oil pressure warning (input)"},
+    {27, false, "Stop failure warning"},
+    {28, false, "Low fuel level warning (input)"},
+    {29, false, "Charging failure warning"},
+    {30, false, "Battery under-voltage warning"},
+    {31, false, "Battery over-voltage warning"},
+    {32, false, "External warning input"},
+    {33, false, "Loss of speed signal warning"},
+    {34, false, "Low coolant level warning (input)"},
+    {35, false, "Temperature sensor open warning"},
+    {36, false, "Oil pressure sensor open warning"},
+    {37, false, "Aux sensor open warning"},
+    {38, false, "Aux sensor warning"},
+};
+static const uint8_t COIL_COMMON_WARNING = 1;
+static const uint8_t COIL_COMMON_SHUTDOWN = 2;
+
+// ============================================================
+//  Setup / loop
+// ============================================================
 void SmartgenHSC941Display::setup() {
   ESP_LOGI(TAG, "Initializing EEZ Studio UI...");
   s_hub = this->hub_;
 
   ui_init();
 
-  // Wire button callbacks
-  lv_obj_add_event_cb(objects.start_button, btn_start_cb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_add_event_cb(objects.stop_button, btn_stop_cb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_add_event_cb(objects.auto_button, btn_auto_cb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_add_event_cb(objects.manual_button, btn_manual_cb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_add_event_cb(objects.xfer_on_button, btn_xfer_on_cb, LV_EVENT_CLICKED, nullptr);
-  lv_obj_add_event_cb(objects.xfer_off_button, btn_xfer_off_cb, LV_EVENT_CLICKED, nullptr);
+  // Wire the control buttons — each opens a confirmation prompt
+  struct {
+    lv_obj_t *button;
+    uint16_t coil;
+  } buttons[] = {
+      {objects.start_button, 0},  {objects.stop_button, 1},    {objects.auto_button, 3},
+      {objects.manual_button, 4}, {objects.xfer_on_button, 6}, {objects.xfer_off_button, 5},
+  };
+  for (auto &b : buttons)
+    lv_obj_add_event_cb(b.button, command_button_cb, LV_EVENT_CLICKED, (void *) find_command(b.coil));
+
+  // Report the outcome of every command (including ones sent from the web
+  // dashboard or Home Assistant) once the controller has answered.
+  if (this->hub_ != nullptr) {
+    this->hub_->add_on_coil_write_callback([](uint16_t coil, bool ok) {
+      const CommandDef *cmd = find_command(coil);
+      char buf[48];
+      if (cmd != nullptr)
+        snprintf(buf, sizeof(buf), ok ? "%s: accepted" : "%s: FAILED", cmd->name);
+      else
+        snprintf(buf, sizeof(buf), ok ? "Command %u: accepted" : "Command %u: FAILED", coil);
+      toast(buf, ok ? 0x15803d : 0xb91c1c);
+    });
+  }
+
+  // Gauge ranges that depend on configuration
+  lv_arc_set_range(objects.voltage_guage, this->voltage_min_, this->voltage_max_);
+  lv_arc_set_range(objects.hz_guage, this->nominal_frequency_ - 15, this->nominal_frequency_ + 5);
+
+  // Remember the designed colours so "back to normal" restores them
+  this->arc_normal_voltage_ = lv_obj_get_style_arc_color(objects.voltage_guage, LV_PART_INDICATOR);
+  this->arc_normal_hz_ = lv_obj_get_style_arc_color(objects.hz_guage, LV_PART_INDICATOR);
+  this->arc_normal_load_ = lv_obj_get_style_arc_color(objects.load_guage, LV_PART_INDICATOR);
+  this->arc_normal_fuel_ = lv_obj_get_style_arc_color(objects.fuel_guage, LV_PART_INDICATOR);
+  this->text_normal_water_ = lv_obj_get_style_text_color(objects.water_temp_label, LV_PART_MAIN);
+  this->text_normal_oil_ = lv_obj_get_style_text_color(objects.oil_pressure_label, LV_PART_MAIN);
+  this->text_normal_battery_ = lv_obj_get_style_text_color(objects.battery_voltage_label, LV_PART_MAIN);
 
   ESP_LOGI(TAG, "EEZ UI initialized, buttons wired");
+}
+
+void SmartgenHSC941Display::dump_config() {
+  ESP_LOGCONFIG(TAG, "SmartGen HSC941 Display:");
+  ESP_LOGCONFIG(TAG, "  Units: %s, %s, %s clock", this->fahrenheit_ ? "°F" : "°C",
+                this->pressure_unit_ == PRESSURE_PSI ? "psi" : this->pressure_unit_ == PRESSURE_BAR ? "bar" : "kPa",
+                this->clock_24h_ ? "24h" : "12h");
+  ESP_LOGCONFIG(TAG, "  Phases: %s", this->is_single_phase_() ? "single/split" : "three");
+  ESP_LOGCONFIG(TAG, "  Voltage gauge: %d-%d V", this->voltage_min_, this->voltage_max_);
+  ESP_LOGCONFIG(TAG, "  Nominal frequency: %d Hz", this->nominal_frequency_);
+}
+
+bool SmartgenHSC941Display::is_single_phase_() const {
+  if (this->single_phase_set_)
+    return this->single_phase_;
+#ifdef USE_SMARTGEN_HSC941_WEB
+  if (this->web_)
+    return this->web_->is_single_phase();
+#endif
+  return true;
 }
 
 void SmartgenHSC941Display::loop() {
   ui_tick();
 
   uint32_t now = millis();
+  toast_tick(now);
+  modal_tick(now);
+
   if (now - this->last_update_ms_ < UPDATE_INTERVAL_MS)
     return;
   this->last_update_ms_ = now;
+
+  // Values are only shown while the hub has current data. Without this the
+  // panel would keep displaying the last RPM/voltage it saw after the link to
+  // the controller drops.
+  this->live_ = this->hub_ != nullptr && this->hub_->is_online();
 
   this->update_gauges_();
   this->update_engine_data_();
@@ -105,6 +448,16 @@ void SmartgenHSC941Display::loop() {
   this->update_event_log_();
 }
 
+void SmartgenHSC941Display::show_(lv_obj_t *label, sensor::Sensor *s, const char *fmt, float scale, float offset) {
+  if (!this->live_ || !has_value(s)) {
+    set_text(label, NO_VALUE);
+    return;
+  }
+  char buf[32];
+  snprintf(buf, sizeof(buf), fmt, s->state * scale + offset);
+  set_text(label, buf);
+}
+
 // ============================================================
 //  Gauge Updates
 // ============================================================
@@ -112,71 +465,123 @@ void SmartgenHSC941Display::update_gauges_() {
   if (!this->hub_)
     return;
 
-  auto *vs = this->hub_->get_gen_voltage_a_sensor();
-  if (has_value(vs)) {
-    lv_arc_set_value(objects.voltage_guage, (int) vs->state);
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%.1f", vs->state);
-    lv_label_set_text(objects.voltage_guage_label, buf);
+  // Out-of-range colouring only means something while the engine is running;
+  // a stopped generator reading 0 V / 0 Hz is not a fault.
+  const bool running = this->live_ && this->hub_->is_engine_running();
+
+  // ---- Voltage ----
+  // The gauge shows the voltage its range was drawn for: L1-L2 on a
+  // single/split-phase set (e.g. 240 V), phase A to neutral otherwise.
+  bool line_to_line = this->voltage_source_ == VOLTAGE_SOURCE_LINE_TO_LINE ||
+                      (this->voltage_source_ == VOLTAGE_SOURCE_AUTO && this->is_single_phase_());
+  sensor::Sensor *vs = line_to_line ? this->hub_->get_gen_voltage_ab_sensor() : nullptr;
+  if (vs == nullptr)
+    vs = this->hub_->get_gen_voltage_a_sensor();
+  if (this->live_ && has_value(vs)) {
+    lv_arc_set_value(objects.voltage_guage, (int) lroundf(vs->state));
+    set_textf(objects.voltage_guage_label, "%.1f", vs->state);
+    int level = 0;
+    if (running) {
+      float nominal = (this->voltage_min_ + this->voltage_max_) / 2.0f;
+      float deviation = fabsf(vs->state - nominal) / nominal;
+      level = deviation > 0.10f ? 2 : deviation > 0.05f ? 1 : 0;
+    }
+    set_arc_color(objects.voltage_guage, level_color(level, this->arc_normal_voltage_));
+  } else {
+    lv_arc_set_value(objects.voltage_guage, this->voltage_min_);
+    set_text(objects.voltage_guage_label, NO_VALUE);
+    set_arc_color(objects.voltage_guage, this->arc_normal_voltage_);
   }
 
+  // ---- Frequency ----
   auto *fs = this->hub_->get_gen_frequency_sensor();
-  if (has_value(fs)) {
-    lv_arc_set_value(objects.hz_guage, (int) lroundf(fs->state));  // arc range is 45-65 Hz
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%.1f", fs->state);
-    lv_label_set_text(objects.hz_guage_label, buf);
+  if (this->live_ && has_value(fs)) {
+    lv_arc_set_value(objects.hz_guage, (int) lroundf(fs->state));
+    set_textf(objects.hz_guage_label, "%.1f", fs->state);
+    int level = 0;
+    if (running) {
+      float deviation = fabsf(fs->state - (float) this->nominal_frequency_);
+      level = deviation > 3.0f ? 2 : deviation > 1.0f ? 1 : 0;
+    }
+    set_arc_color(objects.hz_guage, level_color(level, this->arc_normal_hz_));
+  } else {
+    lv_arc_set_value(objects.hz_guage, this->nominal_frequency_ - 15);
+    set_text(objects.hz_guage_label, NO_VALUE);
+    set_arc_color(objects.hz_guage, this->arc_normal_hz_);
   }
 
+  // ---- Engine speed ----
   auto *rs = this->hub_->get_engine_speed_sensor();
-  if (has_value(rs)) {
+  if (this->live_ && has_value(rs)) {
     lv_arc_set_value(objects.rpm_guage, (int) rs->state);
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%.0f", rs->state);
-    lv_label_set_text(objects.rpm_guage_label, buf);
+    set_textf(objects.rpm_guage_label, "%.0f", rs->state);
+  } else {
+    lv_arc_set_value(objects.rpm_guage, 0);
+    set_text(objects.rpm_guage_label, NO_VALUE);
   }
 
+  // ---- Load ----
   auto *ls = this->hub_->get_output_load_percent_sensor();
-  if (has_value(ls)) {
+  if (this->live_ && has_value(ls)) {
     lv_arc_set_value(objects.load_guage, (int) ls->state);
-    char buf[8];
-    snprintf(buf, sizeof(buf), "%.0f", ls->state);
-    lv_label_set_text(objects.load_guage_label, buf);
+    set_textf(objects.load_guage_label, "%.0f", ls->state);
+    int level = ls->state > 100.0f ? 2 : ls->state >= 85.0f ? 1 : 0;
+    set_arc_color(objects.load_guage, level_color(level, this->arc_normal_load_));
+  } else {
+    lv_arc_set_value(objects.load_guage, 0);
+    set_text(objects.load_guage_label, NO_VALUE);
+    set_arc_color(objects.load_guage, this->arc_normal_load_);
   }
 
-  // Fuel gauge + runtime estimate — pull config from web component
+  // ---- Fuel ----
+  // The level sensor reports percent. With a tank size (from the web
+  // component) the gauge shows the remaining quantity in the tank's unit;
+  // without one it shows the percentage. Independent of the Modbus link.
   sensor::Sensor *fuel_src = this->fuel_sensor_;
   float tank_size = 0;
   float burn_rate = 0;
+  const char *unit = "%";
 
 #ifdef USE_SMARTGEN_HSC941_WEB
   if (this->web_) {
     if (!fuel_src) fuel_src = this->web_->get_fuel_level_sensor();
     tank_size = this->web_->get_tank_size();
     burn_rate = this->web_->get_effective_burn_rate();
+    if (tank_size > 0)
+      unit = this->web_->get_fuel_unit() == "gph" ? "Gallons" : "Liters";
   }
 #endif
 
-  if (has_value(fuel_src) && tank_size > 0) {
-    float pct = fuel_src->state;
-    float remaining = pct * tank_size / 100.0f;
-    lv_arc_set_value(objects.fuel_guage, (int) remaining);
-    char buf[12];
-    snprintf(buf, sizeof(buf), "%.0f", remaining);
-    lv_label_set_text(objects.fuel_guage_label, buf);
+  int fuel_range = tank_size > 0 ? (int) ceilf(tank_size) : 100;
+  if (fuel_range != this->prev_fuel_range_) {
+    lv_arc_set_range(objects.fuel_guage, 0, fuel_range);
+    this->prev_fuel_range_ = fuel_range;
+  }
+  set_text(objects.obj9, unit);  // unit caption under the fuel value
 
-    if (burn_rate > 0 && remaining > 0) {
+  if (has_value(fuel_src)) {
+    float pct = fuel_src->state;
+    float remaining = tank_size > 0 ? pct * tank_size / 100.0f : pct;
+    lv_arc_set_value(objects.fuel_guage, (int) remaining);
+    set_textf(objects.fuel_guage_label, "%.0f", remaining);
+    int level = pct < 10.0f ? 2 : pct < 25.0f ? 1 : 0;
+    set_arc_color(objects.fuel_guage, level_color(level, this->arc_normal_fuel_));
+
+    if (tank_size > 0 && burn_rate > 0 && remaining > 0) {
       float hours = remaining / burn_rate;
-      char rt_buf[16];
       if (hours >= 24) {
-        snprintf(rt_buf, sizeof(rt_buf), "%.0fd %.0fh", floorf(hours / 24), fmodf(hours, 24));
+        set_textf(objects.estimated_runtime_label, "%.0fd %.0fh", floorf(hours / 24), fmodf(hours, 24));
       } else {
-        snprintf(rt_buf, sizeof(rt_buf), "%.1f h", hours);
+        set_textf(objects.estimated_runtime_label, "%.1f h", hours);
       }
-      lv_label_set_text(objects.estimated_runtime_label, rt_buf);
     } else {
-      lv_label_set_text(objects.estimated_runtime_label, "--");
+      set_text(objects.estimated_runtime_label, NO_VALUE);
     }
+  } else {
+    lv_arc_set_value(objects.fuel_guage, 0);
+    set_text(objects.fuel_guage_label, NO_VALUE);
+    set_arc_color(objects.fuel_guage, this->arc_normal_fuel_);
+    set_text(objects.estimated_runtime_label, NO_VALUE);
   }
 }
 
@@ -187,82 +592,86 @@ void SmartgenHSC941Display::update_engine_data_() {
   if (!this->hub_)
     return;
 
-  char buf[16];
+  const bool running = this->live_ && this->hub_->is_engine_running();
 
+  // Coolant temperature (controller reports °C)
   auto *wt = this->hub_->get_water_temp_sensor();
-  if (has_value(wt)) {
-    snprintf(buf, sizeof(buf), "%.0f °C", wt->state);
-    lv_label_set_text(objects.water_temp_label, buf);
+  if (this->fahrenheit_)
+    this->show_(objects.water_temp_label, wt, "%.0f °F", 1.8f, 32.0f);
+  else
+    this->show_(objects.water_temp_label, wt, "%.0f °C");
+  {
+    int level = 0;
+    if (this->live_ && has_value(wt))
+      level = wt->state >= 105.0f ? 2 : wt->state >= 95.0f ? 1 : 0;
+    set_text_color(objects.water_temp_label, level_color(level, this->text_normal_water_));
   }
 
+  // Oil pressure (controller reports kPa)
   auto *op = this->hub_->get_oil_pressure_sensor();
-  if (has_value(op)) {
-    snprintf(buf, sizeof(buf), "%.0f kPa", op->state);
-    lv_label_set_text(objects.oil_pressure_label, buf);
+  switch (this->pressure_unit_) {
+    case PRESSURE_PSI:
+      this->show_(objects.oil_pressure_label, op, "%.0f psi", 0.1450377f);
+      break;
+    case PRESSURE_BAR:
+      this->show_(objects.oil_pressure_label, op, "%.1f bar", 0.01f);
+      break;
+    default:
+      this->show_(objects.oil_pressure_label, op, "%.0f kPa");
+      break;
+  }
+  {
+    int level = 0;
+    if (running && has_value(op))
+      level = op->state < 100.0f ? 2 : op->state < 150.0f ? 1 : 0;
+    set_text_color(objects.oil_pressure_label, level_color(level, this->text_normal_oil_));
   }
 
+  // Battery — thresholds scale for 12 V and 24 V systems
   auto *bv = this->hub_->get_battery_voltage_sensor();
-  if (has_value(bv)) {
-    snprintf(buf, sizeof(buf), "%.1f V", bv->state);
-    lv_label_set_text(objects.battery_voltage_label, buf);
+  this->show_(objects.battery_voltage_label, bv, "%.1f V");
+  {
+    int level = 0;
+    if (this->live_ && has_value(bv)) {
+      float per_12v = bv->state > 18.0f ? bv->state / 2.0f : bv->state;
+      level = (per_12v < 11.5f || per_12v > 15.5f) ? 2 : per_12v < 12.0f ? 1 : 0;
+    }
+    set_text_color(objects.battery_voltage_label, level_color(level, this->text_normal_battery_));
   }
 
-  auto *cv = this->hub_->get_charge_voltage_sensor();
-  if (has_value(cv)) {
-    snprintf(buf, sizeof(buf), "%.1f V", cv->state);
-    lv_label_set_text(objects.charge_voltage_label, buf);
-  }
-
-  auto *aux = this->hub_->get_aux_sensor_1();
-  if (has_value(aux)) {
-    snprintf(buf, sizeof(buf), "%.1f", aux->state);
-    lv_label_set_text(objects.aux_sensor_label, buf);
-  }
+  this->show_(objects.charge_voltage_label, this->hub_->get_charge_voltage_sensor(), "%.1f V");
+  this->show_(objects.aux_sensor_label, this->hub_->get_aux_sensor_1(), "%.1f");
 
   auto *es = this->hub_->get_engine_running_status_sensor();
-  if (has_value(es)) {
-    lv_label_set_text(objects.engine_state_label,
-                      smartgen_hsc941::SmartgenHSC941::engine_state_text((int) es->state));
-  }
-
-  if (this->hub_->is_in_auto_mode())
-    lv_label_set_text(objects.auto_state_label, "Auto");
-  else if (this->hub_->is_in_manual_mode())
-    lv_label_set_text(objects.auto_state_label, "Manual");
-  else if (this->hub_->is_in_stop_mode())
-    lv_label_set_text(objects.auto_state_label, "Stop");
-
-  // Highlight active buttons
-  // Stop/Auto/Manual are mutually exclusive modes
-  set_btn_active(objects.stop_button, this->hub_->is_in_stop_mode());
-  set_btn_active(objects.auto_button, this->hub_->is_in_auto_mode());
-  set_btn_active(objects.manual_button, this->hub_->is_in_manual_mode());
-
-  // Disable start button in stop/auto mode (engine controlled automatically or stopped)
-  bool can_start = this->hub_->is_in_manual_mode();
-  if (can_start) {
-    lv_obj_clear_state(objects.start_button, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(objects.start_button, LV_OPA_COVER, 0);
+  if (this->live_ && has_value(es)) {
+    set_text(objects.engine_state_label, smartgen_hsc941::SmartgenHSC941::engine_state_text((int) es->state));
   } else {
-    lv_obj_add_state(objects.start_button, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(objects.start_button, LV_OPA_40, 0);
+    set_text(objects.engine_state_label, NO_VALUE);
   }
 
-  // Transfer switch — only in manual mode
-  set_btn_active(objects.xfer_on_button, this->hub_->is_gen_on_load());
-  set_btn_active(objects.xfer_off_button, !this->hub_->is_gen_on_load());
+  const bool mode_auto = this->live_ && this->hub_->is_in_auto_mode();
+  const bool mode_manual = this->live_ && this->hub_->is_in_manual_mode();
+  const bool mode_stop = this->live_ && this->hub_->is_in_stop_mode();
+  set_text(objects.auto_state_label, mode_auto ? "Auto" : mode_manual ? "Manual" : mode_stop ? "Stop" : NO_VALUE);
 
-  if (can_start) {
-    lv_obj_clear_state(objects.xfer_on_button, LV_STATE_DISABLED);
-    lv_obj_clear_state(objects.xfer_off_button, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(objects.xfer_on_button, LV_OPA_COVER, 0);
-    lv_obj_set_style_opa(objects.xfer_off_button, LV_OPA_COVER, 0);
-  } else {
-    lv_obj_add_state(objects.xfer_on_button, LV_STATE_DISABLED);
-    lv_obj_add_state(objects.xfer_off_button, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(objects.xfer_on_button, LV_OPA_40, 0);
-    lv_obj_set_style_opa(objects.xfer_off_button, LV_OPA_40, 0);
-  }
+  // Highlight the button for the controller's current mode
+  set_btn_active(objects.stop_button, mode_stop);
+  set_btn_active(objects.auto_button, mode_auto);
+  set_btn_active(objects.manual_button, mode_manual);
+
+  // No commands can be sent while the controller is unreachable
+  set_enabled(objects.stop_button, this->live_);
+  set_enabled(objects.auto_button, this->live_);
+  set_enabled(objects.manual_button, this->live_);
+
+  // Start and the transfer switch only respond in manual mode
+  set_enabled(objects.start_button, mode_manual);
+  set_enabled(objects.xfer_on_button, mode_manual);
+  set_enabled(objects.xfer_off_button, mode_manual);
+
+  const bool on_load = this->live_ && this->hub_->is_gen_on_load();
+  set_btn_active(objects.xfer_on_button, on_load);
+  set_btn_active(objects.xfer_off_button, this->live_ && !on_load);
 }
 
 // ============================================================
@@ -272,165 +681,99 @@ void SmartgenHSC941Display::update_power_tab_() {
   if (!this->hub_)
     return;
 
-  char buf[24];
-  bool single = true;
-#ifdef USE_SMARTGEN_HSC941_WEB
-  if (this->web_)
-    single = this->web_->is_single_phase();
-#endif
+  const bool single = this->is_single_phase_();
 
-  // L1 panel — voltage, current + power
-  auto *va = this->hub_->get_gen_voltage_a_sensor();
-  if (has_value(va)) {
-    snprintf(buf, sizeof(buf), "%.1f V", va->state);
-    lv_label_set_text(objects.l1_volts_label, buf);
-  }
-  auto *ia = this->hub_->get_phase_a_current_sensor();
-  auto *pa = this->hub_->get_phase_a_active_power_sensor();
-  {
-    float amps = (has_value(ia)) ? ia->state : 0;
-    float kw = (has_value(pa)) ? pa->state : 0;
-    snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
-    lv_label_set_text(objects.l1_amp_watt_label, buf);
-  }
+  auto show_amp_kw = [this](lv_obj_t *label, sensor::Sensor *amps, sensor::Sensor *kw) {
+    if (!this->live_) {
+      set_text(label, NO_VALUE);
+      return;
+    }
+    set_textf(label, "%.1fA | %.1fkW", has_value(amps) ? amps->state : 0.0f, has_value(kw) ? kw->state : 0.0f);
+  };
 
-  // Split phase: L1 + L2 visible, L3 hidden
-  // 3-phase: all visible
-  if (single) {
-    // Split phase — show L2, hide L3
-    lv_obj_clear_flag(objects.l2_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(objects.l3_panel, LV_OBJ_FLAG_HIDDEN);
+  // Split phase: L1 + L2 and the L1-L2 voltage. Three phase: everything.
+  set_hidden(objects.l2_panel, false);
+  set_hidden(objects.l1_l2_panel, false);
+  set_hidden(objects.l3_panel, single);
+  set_hidden(objects.l1_l3_panel, single);
+  set_hidden(objects.l2_l3_panel, single);
 
-    // Show L1-L2 (240V), hide L1-L3 and L2-L3
-    lv_obj_clear_flag(objects.l1_l2_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(objects.l1_l3_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(objects.l2_l3_panel, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    lv_obj_clear_flag(objects.l2_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(objects.l3_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(objects.l1_l2_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(objects.l1_l3_panel, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(objects.l2_l3_panel, LV_OBJ_FLAG_HIDDEN);
-  }
+  this->show_(objects.l1_volts_label, this->hub_->get_gen_voltage_a_sensor(), "%.1f V");
+  show_amp_kw(objects.l1_amp_watt_label, this->hub_->get_phase_a_current_sensor(),
+              this->hub_->get_phase_a_active_power_sensor());
 
-  // L2 panel
-  auto *vb = this->hub_->get_gen_voltage_b_sensor();
-  if (has_value(vb)) {
-    snprintf(buf, sizeof(buf), "%.1f V", vb->state);
-    lv_label_set_text(objects.l2_volts_label, buf);
-  }
-  {
-    auto *ib = this->hub_->get_phase_b_current_sensor();
-    auto *pb = this->hub_->get_phase_b_active_power_sensor();
-    float amps = (has_value(ib)) ? ib->state : 0;
-    float kw = (has_value(pb)) ? pb->state : 0;
-    snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
-    lv_label_set_text(objects.l2_amp_watt_label, buf);
-  }
+  this->show_(objects.l2_volts_label, this->hub_->get_gen_voltage_b_sensor(), "%.1f V");
+  show_amp_kw(objects.l2_amp_watt_label, this->hub_->get_phase_b_current_sensor(),
+              this->hub_->get_phase_b_active_power_sensor());
 
-  // L3 panel (3-phase only)
+  this->show_(objects.l1_l2_label, this->hub_->get_gen_voltage_ab_sensor(), "%.0f V");
+
   if (!single) {
-    auto *vc = this->hub_->get_gen_voltage_c_sensor();
-    if (has_value(vc)) {
-      snprintf(buf, sizeof(buf), "%.1f V", vc->state);
-      lv_label_set_text(objects.l3_volt_label, buf);
-    }
-    auto *ic = this->hub_->get_phase_c_current_sensor();
-    auto *pc = this->hub_->get_phase_c_active_power_sensor();
-    float amps = has_value(ic) ? ic->state : 0;
-    float kw = has_value(pc) ? pc->state : 0;
-    snprintf(buf, sizeof(buf), "%.1fA | %.1fkW", amps, kw);
-    lv_label_set_text(objects.l3_amp_watt_label, buf);
+    this->show_(objects.l3_volt_label, this->hub_->get_gen_voltage_c_sensor(), "%.1f V");
+    show_amp_kw(objects.l3_amp_watt_label, this->hub_->get_phase_c_current_sensor(),
+                this->hub_->get_phase_c_active_power_sensor());
+    this->show_(objects.l2_l3_label, this->hub_->get_gen_voltage_bc_sensor(), "%.0f V");  // UBC = L2-L3
+    this->show_(objects.l1_l3_label, this->hub_->get_gen_voltage_ca_sensor(), "%.0f V");  // UCA = L3-L1
   }
 
-  // Line-line voltages
-  auto *vab = this->hub_->get_gen_voltage_ab_sensor();
-  if (has_value(vab)) {
-    snprintf(buf, sizeof(buf), "%.0f V", vab->state);
-    lv_label_set_text(objects.l1_l2_label, buf);
-  }
-  if (!single) {
-    auto *vbc = this->hub_->get_gen_voltage_bc_sensor();
-    if (has_value(vbc)) {
-      snprintf(buf, sizeof(buf), "%.0f V", vbc->state);
-      lv_label_set_text(objects.l2_l3_label, buf);  // UBC = L2-L3
-    }
-    auto *vca = this->hub_->get_gen_voltage_ca_sensor();
-    if (has_value(vca)) {
-      snprintf(buf, sizeof(buf), "%.0f V", vca->state);
-      lv_label_set_text(objects.l1_l3_label, buf);  // UCA = L3-L1
-    }
-  }
-
-  // Total active power
-  auto *tp = this->hub_->get_total_active_power_sensor();
-  if (has_value(tp)) {
-    snprintf(buf, sizeof(buf), "%.1f kW", tp->state);
-    lv_label_set_text(objects.active_power_label, buf);
-  }
-
-  // Reactive power
-  auto *rp = this->hub_->get_reactive_power_sensor();
-  if (has_value(rp)) {
-    snprintf(buf, sizeof(buf), "%.1f kVAR", rp->state);
-    lv_label_set_text(objects.reactive_power_label, buf);
-  }
-
-  // Apparent power
-  auto *ap = this->hub_->get_apparent_power_sensor();
-  if (has_value(ap)) {
-    snprintf(buf, sizeof(buf), "%.1f kVA", ap->state);
-    lv_label_set_text(objects.apparent_power_label, buf);
-  }
-
-  // Power factor
-  auto *pf = this->hub_->get_power_factor_sensor();
-  if (has_value(pf)) {
-    snprintf(buf, sizeof(buf), "%.2f", pf->state);
-    lv_label_set_text(objects.power_factor_label, buf);
-  }
-
-  // Frequency
-  auto *freq = this->hub_->get_gen_frequency_sensor();
-  if (has_value(freq)) {
-    snprintf(buf, sizeof(buf), "%.1f Hz", freq->state);
-    lv_label_set_text(objects.frequency_label, buf);
-  }
+  this->show_(objects.active_power_label, this->hub_->get_total_active_power_sensor(), "%.1f kW");
+  this->show_(objects.reactive_power_label, this->hub_->get_reactive_power_sensor(), "%.1f kVAR");
+  this->show_(objects.apparent_power_label, this->hub_->get_apparent_power_sensor(), "%.1f kVA");
+  this->show_(objects.power_factor_label, this->hub_->get_power_factor_sensor(), "%.2f");
+  this->show_(objects.frequency_label, this->hub_->get_gen_frequency_sensor(), "%.1f Hz");
 }
 
 // ============================================================
-//  Alarm Updates
+//  Alarm Updates — names every active shutdown and warning
 // ============================================================
 void SmartgenHSC941Display::update_alarms_() {
   if (!this->hub_)
     return;
 
-  // Build a bitmask of current alarm state to avoid unnecessary redraws
-  uint8_t alarm_state = 0;
-  if (this->hub_->is_any_shutdown()) alarm_state |= 1;
-  if (this->hub_->is_emergency_stop()) alarm_state |= 2;
-  if (this->hub_->is_crank_failure()) alarm_state |= 4;
-
-  if (alarm_state == this->prev_alarm_state_)
+  // Rebuild only when the status coils (or the link state) changed
+  const uint8_t *coils = this->hub_->get_coil_snapshot();
+  if (this->alarms_drawn_ && this->live_ == this->prev_alarm_live_ &&
+      memcmp(coils, this->prev_alarm_coils_, sizeof(this->prev_alarm_coils_)) == 0)
     return;
-  this->prev_alarm_state_ = alarm_state;
+  this->alarms_drawn_ = true;
+  this->prev_alarm_live_ = this->live_;
+  memcpy(this->prev_alarm_coils_, coils, sizeof(this->prev_alarm_coils_));
 
   lv_obj_clean(objects.alarm_list);
 
-  auto add_alarm = [](lv_obj_t *list, const char *text, uint32_t color) {
-    lv_obj_t *item = add_list_item(list, text);
+  auto add_alarm = [](const char *symbol, const char *text, uint32_t color) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s %s", symbol, text);
+    lv_obj_t *item = add_list_item(objects.alarm_list, buf);
     lv_obj_set_style_text_color(item, lv_color_hex(color), 0);
   };
 
-  if (alarm_state & 1)
-    add_alarm(objects.alarm_list, LV_SYMBOL_WARNING " SHUTDOWN ACTIVE", 0xef4444);
-  if (alarm_state & 2)
-    add_alarm(objects.alarm_list, LV_SYMBOL_WARNING " EMERGENCY STOP", 0xef4444);
-  if (alarm_state & 4)
-    add_alarm(objects.alarm_list, LV_SYMBOL_WARNING " Crank Failure", 0xf59e0b);
+  if (!this->live_) {
+    add_alarm(LV_SYMBOL_CLOSE, "No data from controller", COLOR_MUTED);
+    return;
+  }
 
-  if (alarm_state == 0)
-    add_alarm(objects.alarm_list, LV_SYMBOL_OK " All Normal", 0x22c55e);
+  bool any_shutdown = false, any_warning = false;
+  // Shutdowns first, then warnings (the table is ordered that way)
+  for (const auto &alarm : ALARMS) {
+    if (!this->hub_->get_coil(alarm.coil))
+      continue;
+    add_alarm(LV_SYMBOL_WARNING, alarm.text, alarm.shutdown ? COLOR_BAD : COLOR_WARN);
+    (alarm.shutdown ? any_shutdown : any_warning) = true;
+  }
+
+  // The controller's summary flags, in case it raises one with no specific cause set
+  if (!any_shutdown && this->hub_->get_coil(COIL_COMMON_SHUTDOWN)) {
+    add_alarm(LV_SYMBOL_WARNING, "Shutdown alarm active", COLOR_BAD);
+    any_shutdown = true;
+  }
+  if (!any_warning && this->hub_->get_coil(COIL_COMMON_WARNING)) {
+    add_alarm(LV_SYMBOL_WARNING, "Warning active", COLOR_WARN);
+    any_warning = true;
+  }
+
+  if (!any_shutdown && !any_warning)
+    add_alarm(LV_SYMBOL_OK, "All Normal", COLOR_OK);
 }
 
 // ============================================================
@@ -440,56 +783,72 @@ void SmartgenHSC941Display::update_status_bar_() {
   if (!this->hub_)
     return;
 
-  // Serial connectivity
-  if (this->hub_->is_connected()) {
-    lv_label_set_text(objects.header_serial_connectivity_status, LV_SYMBOL_OK " Connected");
-    lv_obj_set_style_text_color(objects.header_serial_connectivity_status,
-                                 lv_color_hex(0x22c55e), 0);
-    lv_obj_set_style_border_color(objects.header_status_panel_1,
-                                   lv_color_hex(0x22c55e), 0);
-  } else {
-    lv_label_set_text(objects.header_serial_connectivity_status, LV_SYMBOL_CLOSE " Disconnected");
-    lv_obj_set_style_text_color(objects.header_serial_connectivity_status,
-                                 lv_color_hex(0xef4444), 0);
-    lv_obj_set_style_border_color(objects.header_status_panel_1,
-                                   lv_color_hex(0xef4444), 0);
+  // Controller link
+  const char *link_text = LV_SYMBOL_CLOSE " Disconnected";
+  uint32_t link_color = COLOR_BAD;
+  if (this->live_) {
+    link_text = LV_SYMBOL_OK " Connected";
+    link_color = COLOR_OK;
+  } else if (this->hub_->is_connected()) {
+    // Not failed yet, but no successful poll so far (boot)
+    link_text = LV_SYMBOL_REFRESH " Connecting";
+    link_color = COLOR_WARN;
   }
+  set_text(objects.header_serial_connectivity_status, link_text);
+  set_text_color(objects.header_serial_connectivity_status, lv_color_hex(link_color));
+  set_border_color(objects.header_status_panel_1, lv_color_hex(link_color));
 
-  // Mode / alarm status
-  const char *status_text = "Offline";
-  uint32_t status_color = 0xef4444;
+  // Mode / alarm badge
+  char status_text[24] = "Offline";
+  uint32_t status_color = COLOR_BAD;
+  bool shutdown = false;
 
-  if (this->hub_->is_connected()) {
-    if (this->hub_->is_any_shutdown()) {
-      status_text = LV_SYMBOL_WARNING " ALARM";
-      status_color = 0xef4444;
-    } else if (this->hub_->is_in_auto_mode()) {
-      status_text = "Auto";
-      status_color = 0x22c55e;
-    } else if (this->hub_->is_in_manual_mode()) {
-      status_text = "Manual";
-      status_color = 0xf59e0b;
-    } else if (this->hub_->is_in_stop_mode()) {
-      status_text = "Stop";
-      status_color = 0xef4444;
+  if (this->live_) {
+    shutdown = this->hub_->is_any_shutdown() || this->hub_->get_coil(COIL_COMMON_SHUTDOWN);
+    bool warning = this->hub_->get_coil(COIL_COMMON_WARNING);
+    if (shutdown) {
+      snprintf(status_text, sizeof(status_text), LV_SYMBOL_WARNING " ALARM");
+    } else {
+      const char *mode = NO_VALUE;
+      if (this->hub_->is_in_auto_mode()) {
+        mode = "Auto";
+        status_color = COLOR_OK;
+      } else if (this->hub_->is_in_manual_mode()) {
+        mode = "Manual";
+        status_color = COLOR_WARN;
+      } else if (this->hub_->is_in_stop_mode()) {
+        mode = "Stop";
+        status_color = COLOR_BAD;
+      } else {
+        status_color = COLOR_MUTED;
+      }
+      // A warning keeps the mode visible but flags it
+      if (warning) {
+        snprintf(status_text, sizeof(status_text), LV_SYMBOL_WARNING " %s", mode);
+        if (status_color == COLOR_OK)
+          status_color = COLOR_WARN;
+      } else {
+        snprintf(status_text, sizeof(status_text), "%s", mode);
+      }
     }
   }
 
-  lv_label_set_text(objects.header_status_text, status_text);
-  lv_obj_set_style_text_color(objects.header_status_text, lv_color_hex(status_color), 0);
-  lv_obj_set_style_border_color(objects.header_status_panel, lv_color_hex(status_color), 0);
+  set_text(objects.header_status_text, status_text);
+  set_text_color(objects.header_status_text, lv_color_hex(status_color));
+  set_border_color(objects.header_status_panel, lv_color_hex(status_color));
+  set_alarm_pulse(objects.header_status_panel, shutdown);
 
   // Time
   auto now = ::time(nullptr);
   auto *tm = ::localtime(&now);
   if (tm && tm->tm_year > 100) {
-    char buf[12];
-    int hour = tm->tm_hour % 12;
-    if (hour == 0) hour = 12;
-    snprintf(buf, sizeof(buf), "%d:%02d %s",
-             hour, tm->tm_min,
-             tm->tm_hour >= 12 ? "PM" : "AM");
-    lv_label_set_text(objects.header_time_label, buf);
+    if (this->clock_24h_) {
+      set_textf(objects.header_time_label, "%02d:%02d", tm->tm_hour, tm->tm_min);
+    } else {
+      int hour = tm->tm_hour % 12;
+      if (hour == 0) hour = 12;
+      set_textf(objects.header_time_label, "%d:%02d %s", hour, tm->tm_min, tm->tm_hour >= 12 ? "PM" : "AM");
+    }
   }
 }
 
@@ -501,21 +860,18 @@ void SmartgenHSC941Display::update_event_log_() {
   if (!this->web_)
     return;
 
+  // Only rebuild when the log changed. The web component bumps a counter on
+  // every change, so the (large) copy below is skipped on the usual no-change
+  // refresh.
+  uint32_t generation = this->web_->get_event_log_generation();
+  if (this->event_log_drawn_ && generation == this->prev_event_generation_)
+    return;
+  this->event_log_drawn_ = true;
+  this->prev_event_generation_ = generation;
+
   // Copy the log out of the web component under its lock — it is written from
   // both the main loop and the HTTP task, so we must never hold a reference.
   std::vector<smartgen_hsc941_web::EventEntry> log = this->web_->get_event_log_copy();
-
-  // Only rebuild when the log changed. The count alone isn't enough: the web
-  // log is a ring capped at MAX_LOG_ENTRIES, so once full its size stops
-  // changing — compare the newest entry as well.
-  time_t newest_ts = log.empty() ? 0 : log.back().timestamp;
-  size_t newest_hash = log.empty() ? 0 : std::hash<std::string>{}(log.back().message);
-  if (log.size() == this->prev_event_count_ && newest_ts == this->prev_event_ts_ &&
-      newest_hash == this->prev_event_hash_)
-    return;
-  this->prev_event_count_ = log.size();
-  this->prev_event_ts_ = newest_ts;
-  this->prev_event_hash_ = newest_hash;
 
   lv_obj_clean(objects.event_log_list);
 

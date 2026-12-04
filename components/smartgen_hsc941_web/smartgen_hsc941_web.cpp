@@ -2143,6 +2143,7 @@ void SmartgenHSC941Web::load_event_log_() {
     size_t excess = this->event_log_.size() - MAX_LOG_ENTRIES;
     this->event_log_.erase(this->event_log_.begin(), this->event_log_.begin() + excess);
   }
+  this->event_log_generation_ = this->event_log_generation_ + 1;
 
   ESP_LOGI(TAG, "Loaded %u events from log file", count);
 }
@@ -2191,6 +2192,7 @@ void SmartgenHSC941Web::append_event_to_file_(const std::string &message, time_t
 void SmartgenHSC941Web::clear_event_log_file_() {
   if (this->data_mutex_) xSemaphoreTake(this->data_mutex_, portMAX_DELAY);
   this->event_log_.clear();
+  this->event_log_generation_ = this->event_log_generation_ + 1;
   if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
   if (this->spiffs_mounted_) {
     unlink(LOG_FILE_PATH);
@@ -2212,6 +2214,7 @@ void SmartgenHSC941Web::log_event(const std::string &message) {
   if (this->event_log_.size() > MAX_LOG_ENTRIES) {
     this->event_log_.erase(this->event_log_.begin());
   }
+  this->event_log_generation_ = this->event_log_generation_ + 1;
   if (this->data_mutex_) xSemaphoreGive(this->data_mutex_);
 
   this->append_event_to_file_(message, now_t);

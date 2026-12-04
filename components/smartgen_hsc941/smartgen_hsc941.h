@@ -10,7 +10,9 @@
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace esphome {
 namespace smartgen_hsc941 {
@@ -83,6 +85,26 @@ class SmartgenHSC941 : public PollingComponent {
 
   // Communication health
   bool is_connected() const { return this->comm_failures_ < MAX_FAILURES; }
+  // True once at least one poll has succeeded and the link has not been lost
+  // since — i.e. the published values are current enough to show.
+  bool is_online() const { return this->has_data_ && this->is_connected(); }
+
+  // Raw state of a status coil (protocol Table 3, addresses 0-87) from the
+  // last successful poll, whether or not a binary sensor is configured for it.
+  // Main loop only. False until the first coil read succeeds.
+  bool get_coil(uint16_t address) const {
+    if (!this->coils_valid_ || address >= sizeof(this->coil_snapshot_) * 8)
+      return false;
+    return (this->coil_snapshot_[address / 8] >> (address % 8)) & 0x01;
+  }
+  const uint8_t *get_coil_snapshot() const { return this->coil_snapshot_; }
+  static constexpr size_t COIL_SNAPSHOT_SIZE = 11;
+
+  // Called on the main loop with the outcome of every coil write (queued or
+  // blocking), so UIs can report whether the controller accepted a command.
+  void add_on_coil_write_callback(std::function<void(uint16_t, bool)> &&callback) {
+    this->coil_write_callbacks_.push_back(std::move(callback));
+  }
 
   // Engine running status register (0x0022) → display name, per protocol
   // Table 14 (docs/HSC941_Protocol_en.pdf). Returns "Unknown" for out-of-range.
@@ -325,6 +347,9 @@ class SmartgenHSC941 : public PollingComponent {
   void publish_coil_bit_(binary_sensor::BinarySensor *bs, const uint8_t *data, uint16_t bit_offset);
 
   // Communication state
+  bool has_data_{false};
+  bool coils_valid_{false};
+  uint8_t coil_snapshot_[COIL_SNAPSHOT_SIZE]{};
   uint8_t comm_failures_{0};
   static const uint8_t MAX_FAILURES = 5;
 
@@ -349,6 +374,12 @@ class SmartgenHSC941 : public PollingComponent {
   // Async coil-write queue drained by the poll task (see queue_coil_write)
   QueueHandle_t coil_write_queue_{nullptr};
   void drain_coil_write_queue_();
+
+  // Coil-write outcomes, posted from whichever task did the write and
+  // delivered to the callbacks from loop()
+  QueueHandle_t coil_result_queue_{nullptr};
+  std::vector<std::function<void(uint16_t, bool)>> coil_write_callbacks_;
+  void dispatch_coil_write_results_();
 
   // ===== SENSOR POINTERS =====
   sensor::Sensor *gen_voltage_a_sensor_{nullptr};

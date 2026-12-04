@@ -160,6 +160,9 @@ class SmartgenHSC941Web : public Component {
   // The log is written from both the main loop and the HTTP task, so callers
   // on other tasks (e.g. the display bridge) must never hold a raw reference.
   std::vector<EventEntry> get_event_log_copy();
+  // Bumped on every change to the log, so a reader can tell cheaply whether
+  // it needs a fresh copy.
+  uint32_t get_event_log_generation() const { return this->event_log_generation_; }
 
   // Maintenance
   const std::array<MaintenanceItem, MAX_MAINT_ITEMS> &get_maint_items() const { return this->maint_items_; }
@@ -274,6 +277,7 @@ class SmartgenHSC941Web : public Component {
   sensor::Sensor *fuel_level_sensor_{nullptr};
   std::string fuel_type_{"diesel"};
   std::string fuel_unit_{"lph"};
+  volatile uint32_t event_log_generation_{0};
   void load_fuel_config_();
   void save_fuel_config_();
 

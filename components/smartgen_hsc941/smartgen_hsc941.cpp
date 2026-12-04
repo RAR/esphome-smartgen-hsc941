@@ -213,6 +213,9 @@ void SmartgenHSC941::setup() {
     ESP_LOGW(TAG, "Failed to create coil write queue — writes will run synchronously");
   }
 
+  // Outcomes of coil writes, handed back to the main loop for the callbacks
+  this->coil_result_queue_ = xQueueCreate(COIL_WRITE_QUEUE_LEN, sizeof(CoilWriteCmd));
+
   // Create background polling task (runs Modbus I/O off the main loop). Not
   // pinned: any core will do, and pinning to core 1 fails on single-core chips.
   BaseType_t ret = xTaskCreatePinnedToCore(
@@ -766,6 +769,12 @@ bool SmartgenHSC941::write_coil(uint16_t coil_address, bool value) {
     ESP_LOGW(TAG, "Coil %u write failed", coil_address);
   }
 
+  // Report the outcome to the main loop (CoilWriteCmd.value carries "ok")
+  if (this->coil_result_queue_ != nullptr) {
+    CoilWriteCmd result{coil_address, ok};
+    xQueueSend(this->coil_result_queue_, &result, 0);
+  }
+
   return ok;
 }
 
@@ -1266,7 +1275,19 @@ void SmartgenHSC941::update() {
 // ============================================================
 //  Loop — process results from background poll on main thread
 // ============================================================
+void SmartgenHSC941::dispatch_coil_write_results_() {
+  if (this->coil_result_queue_ == nullptr)
+    return;
+  CoilWriteCmd result;
+  while (xQueueReceive(this->coil_result_queue_, &result, 0) == pdTRUE) {
+    for (auto &callback : this->coil_write_callbacks_)
+      callback(result.coil_address, result.value);
+  }
+}
+
 void SmartgenHSC941::loop() {
+  this->dispatch_coil_write_results_();
+
   if (!this->poll_data_ready_)
     return;
 
@@ -1282,6 +1303,8 @@ void SmartgenHSC941::loop() {
 void SmartgenHSC941::process_poll_results_(const PollResult &result) {
   if (result.coils_ok) {
     this->process_coil_data_(result.coil_data, result.coil_data_len, POLL_COIL_START, POLL_COIL_COUNT);
+    memcpy(this->coil_snapshot_, result.coil_data, sizeof(this->coil_snapshot_));
+    this->coils_valid_ = true;
   }
 
   if (result.regs_ok) {
@@ -1291,6 +1314,7 @@ void SmartgenHSC941::process_poll_results_(const PollResult &result) {
   // Track communication health
   if (result.coils_ok || result.regs_ok) {
     this->comm_failures_ = 0;
+    this->has_data_ = true;
     this->status_clear_warning();
   } else {
     // Saturate: letting the uint8_t wrap would report "connected" again after

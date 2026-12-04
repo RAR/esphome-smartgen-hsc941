@@ -184,6 +184,39 @@ Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-re
 | 6 | Gen Switch ON |
 | 7 | Fault Reset |
 
+## Touch Display (Companion Component)
+
+`smartgen_hsc941_display` drives an LVGL touch UI (built with EEZ Studio) on an ESP32-P4 panel such as the Waveshare 10.1" (1024×600). It needs an `lvgl:` display and touchscreen configured in the same YAML.
+
+```yaml
+smartgen_hsc941_display:
+  smartgen_hsc941_id: genset
+  smartgen_hsc941_web_id: genset_web   # optional: event log, tank size, burn rate
+  fuel_level_id: propane_level         # optional: fuel level sensor (percent)
+  temperature_unit: F
+  pressure_unit: psi
+```
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `smartgen_hsc941_id` | — | **Required.** The hub to display |
+| `smartgen_hsc941_web_id` | — | Web component, for the event log tab and fuel settings |
+| `fuel_level_id` | web component's | Fuel level sensor in percent. With a tank size from the web component the gauge shows the remaining quantity; otherwise it shows percent |
+| `temperature_unit` | `C` | `C` or `F` |
+| `pressure_unit` | `kpa` | `kpa`, `psi` or `bar` |
+| `time_format` | `12` | `12` or `24` hour clock |
+| `single_phase` | web component's, else `true` | Single/split-phase set: hides the L3 and L2–L3/L1–L3 panels |
+| `voltage_gauge_source` | `auto` | `auto` (L1–L2 when single/split-phase, phase A otherwise), `line_to_neutral` or `line_to_line` |
+| `voltage_gauge_min` / `voltage_gauge_max` | `200` / `280` | Voltage gauge range. The midpoint is treated as nominal |
+| `nominal_frequency` | `60` | `50` or `60` Hz |
+
+Behaviour worth knowing:
+
+- **Stale data is never shown.** Until the first successful poll, and whenever the controller stops answering, values show `--`, the control buttons are disabled and the header shows "Connecting" / "Disconnected".
+- **Every control button asks for confirmation** (the prompt closes itself after 15 s), then a toast reports whether the controller accepted the command. Start and the transfer buttons are only enabled in Manual mode.
+- **The Alarms list names each active shutdown and warning** straight from the controller's status coils, whether or not the matching binary sensor is configured in YAML.
+- **Gauges change colour out of range** (amber, then red): voltage ±5 % / ±10 % and frequency ±1 Hz / ±3 Hz of nominal while running, load ≥85 % / >100 %, fuel <25 % / <10 %, coolant ≥95 °C / ≥105 °C, oil pressure <150 kPa / <100 kPa while running, battery <12.0 V / <11.5 V or >15.5 V (doubled on 24 V systems).
+
 ## Configuration
 
 ### Hub
