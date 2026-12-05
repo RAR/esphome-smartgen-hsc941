@@ -1,0 +1,490 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T23:11:55+00:00",
+  "title": "Design System: SmartGen HSC941 Monitor",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Night",
+        "canonical": "#0c0e14",
+        "tonalRamp": [
+          "#020304",
+          "#040406",
+          "#06070a",
+          "#08090d",
+          "#0a0b10",
+          "#0c0e14",
+          "#717276",
+          "#d6d7d8"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Deck",
+        "canonical": "#141720",
+        "tonalRamp": [
+          "#040406",
+          "#06070a",
+          "#0a0b0f",
+          "#0d0f14",
+          "#10121a",
+          "#141720",
+          "#76787d",
+          "#d8d8da"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Plate",
+        "canonical": "#1a1e2b",
+        "tonalRamp": [
+          "#050508",
+          "#080a0e",
+          "#0c0e15",
+          "#11131c",
+          "#151822",
+          "#1a1e2b",
+          "#797c83",
+          "#d9dadc"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Seam",
+        "canonical": "#252a3a",
+        "tonalRamp": [
+          "#07080a",
+          "#0c0d13",
+          "#12141c",
+          "#181b25",
+          "#1e222e",
+          "#252a3a",
+          "#80838c",
+          "#dbdcde"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Reading",
+        "canonical": "#dee2ec",
+        "tonalRamp": [
+          "#28292a",
+          "#47484c",
+          "#6b6c71",
+          "#8e9197",
+          "#b2b5bd",
+          "#dee2ec",
+          "#eceef4",
+          "#fafafc"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Legend",
+        "canonical": "#6b7394",
+        "tonalRamp": [
+          "#13151b",
+          "#22252f",
+          "#333747",
+          "#444a5f",
+          "#565c76",
+          "#6b7394",
+          "#a9adc1",
+          "#e6e8ed"
+        ]
+      },
+      "faint": {
+        "role": "neutral",
+        "displayName": "Unlit",
+        "canonical": "#3a4060",
+        "tonalRamp": [
+          "#0a0c11",
+          "#13141f",
+          "#1c1f2e",
+          "#25293d",
+          "#2e334d",
+          "#3a4060",
+          "#8c90a2",
+          "#dedfe4"
+        ]
+      },
+      "ok-green": {
+        "role": "secondary",
+        "displayName": "Running Green",
+        "canonical": "#22c55e",
+        "tonalRamp": [
+          "#062311",
+          "#0b3f1e",
+          "#105f2d",
+          "#167e3c",
+          "#1b9e4b",
+          "#22c55e",
+          "#7edda1",
+          "#daf5e4"
+        ]
+      },
+      "warn-amber": {
+        "role": "secondary",
+        "displayName": "Warning Amber",
+        "canonical": "#f59e0b",
+        "tonalRamp": [
+          "#2c1c02",
+          "#4e3304",
+          "#764c05",
+          "#9d6507",
+          "#c47e09",
+          "#f59e0b",
+          "#f9c671",
+          "#fdefd6"
+        ]
+      },
+      "fault-red": {
+        "role": "secondary",
+        "displayName": "Fault Red",
+        "canonical": "#ef4444",
+        "tonalRamp": [
+          "#2b0c0c",
+          "#4c1616",
+          "#732121",
+          "#992c2c",
+          "#bf3636",
+          "#ef4444",
+          "#f69292",
+          "#fce0e0"
+        ]
+      },
+      "accent-blue": {
+        "role": "primary",
+        "displayName": "Signal Blue",
+        "canonical": "#3b82f6",
+        "tonalRamp": [
+          "#0b172c",
+          "#132a4f",
+          "#1c3e76",
+          "#26539d",
+          "#2f68c5",
+          "#3b82f6",
+          "#8db6fa",
+          "#deeafe"
+        ]
+      },
+      "accent-cyan": {
+        "role": "primary",
+        "displayName": "Cyan",
+        "canonical": "#06b6d4",
+        "tonalRamp": [
+          "#012126",
+          "#023a44",
+          "#035766",
+          "#047488",
+          "#0592aa",
+          "#06b6d4",
+          "#6ed4e6",
+          "#d6f3f8"
+        ]
+      },
+      "gauge-track": {
+        "role": "neutral",
+        "displayName": "Gauge Track",
+        "canonical": "#1e2235",
+        "tonalRamp": [
+          "#05060a",
+          "#0a0b11",
+          "#0e1019",
+          "#131622",
+          "#181b2a",
+          "#1e2235",
+          "#7c7e89",
+          "#dadadd"
+        ]
+      },
+      "gauge-card": {
+        "role": "neutral",
+        "displayName": "Gauge Card",
+        "canonical": "#1f2436",
+        "tonalRamp": [
+          "#06060a",
+          "#0a0c11",
+          "#0f111a",
+          "#141723",
+          "#191d2b",
+          "#1f2436",
+          "#7c7f8a",
+          "#dadade"
+        ]
+      },
+      "gauge-border": {
+        "role": "neutral",
+        "displayName": "Gauge Border",
+        "canonical": "#2d3350",
+        "tonalRamp": [
+          "#08090e",
+          "#0e101a",
+          "#161826",
+          "#1d2133",
+          "#242940",
+          "#2d3350",
+          "#848899",
+          "#dcdde2"
+        ]
+      },
+      "phase-a": {
+        "role": "tertiary",
+        "displayName": "Phase A",
+        "canonical": "#f87171",
+        "tonalRamp": [
+          "#2d1414",
+          "#4f2424",
+          "#773636",
+          "#9f4848",
+          "#c65a5a",
+          "#f87171",
+          "#fbacac",
+          "#fee7e7"
+        ]
+      },
+      "phase-b": {
+        "role": "tertiary",
+        "displayName": "Phase B",
+        "canonical": "#fbbf24",
+        "tonalRamp": [
+          "#2d2206",
+          "#503d0c",
+          "#785c11",
+          "#a17a17",
+          "#c9991d",
+          "#fbbf24",
+          "#fdda7f",
+          "#fef4da"
+        ]
+      },
+      "phase-c": {
+        "role": "tertiary",
+        "displayName": "Phase C",
+        "canonical": "#60a5fa",
+        "tonalRamp": [
+          "#111e2d",
+          "#1f3550",
+          "#2e4f78",
+          "#3d6aa0",
+          "#4d84c8",
+          "#60a5fa",
+          "#a2cafc",
+          "#e4f0fe"
+        ]
+      },
+      "panel-bg": {
+        "role": "neutral",
+        "displayName": "Charcoal (panel drift)",
+        "canonical": "#1e2024",
+        "tonalRamp": [
+          "#050606",
+          "#0a0a0c",
+          "#0e0f11",
+          "#131417",
+          "#181a1d",
+          "#1e2024",
+          "#7c7d7f",
+          "#dadada"
+        ]
+      },
+      "panel-surface": {
+        "role": "neutral",
+        "displayName": "Slate (panel drift)",
+        "canonical": "#282b30",
+        "tonalRamp": [
+          "#070809",
+          "#0d0e0f",
+          "#131517",
+          "#1a1c1f",
+          "#202226",
+          "#282b30",
+          "#828386",
+          "#dbdcdc"
+        ]
+      },
+      "panel-label": {
+        "role": "neutral",
+        "displayName": "Panel Label (panel drift)",
+        "canonical": "#8d8d8d",
+        "tonalRamp": [
+          "#191919",
+          "#2d2d2d",
+          "#444444",
+          "#5a5a5a",
+          "#717171",
+          "#8d8d8d",
+          "#bcbcbc",
+          "#ececec"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Gauge centre values and headline readings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Page title and dialog headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Reading values in tables; tabular numerals."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Card headings, tabs, badges, units."
+      },
+      "panel-display": {
+        "displayName": "Panel Display",
+        "purpose": "Touch panel headline values."
+      },
+      "panel-body": {
+        "displayName": "Panel Body",
+        "purpose": "Touch panel readings."
+      },
+      "panel-label": {
+        "displayName": "Panel Label",
+        "purpose": "Touch panel captions."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lamp-glow",
+        "value": "0 0 6px currentColor",
+        "purpose": "Marks an annunciator lamp as lit."
+      },
+      {
+        "name": "floating-control",
+        "value": "0 4px 20px rgba(0,0,0,.4)",
+        "purpose": "Lifts the mobile action button above the page."
+      }
+    ],
+    "motion": [
+      {
+        "name": "gauge-fill",
+        "value": ".8s cubic-bezier(.4,0,.2,1)",
+        "purpose": "Gauge ring movement between readings."
+      },
+      {
+        "name": "state",
+        "value": ".15s-.2s",
+        "purpose": "Hover, press and tab colour changes."
+      },
+      {
+        "name": "alarm-pulse",
+        "value": "opacity 1 to .5-.7, 1-2s loop",
+        "purpose": "Active alarms and the offline badge."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-sm",
+        "value": "380px"
+      },
+      {
+        "name": "phone",
+        "value": "600px"
+      },
+      {
+        "name": "tablet",
+        "value": "768px"
+      },
+      {
+        "name": "desktop",
+        "value": "1024px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Container for a group of readings, with an uppercase header strip.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-hd\">Engine</div><div class=\"ds-card-body\"><span class=\"ds-lbl\">Battery</span><span class=\"ds-val\">13.6<small>V</small></span></div></div>",
+      "css": ".ds-card{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:10px;color:#dee2ec;overflow:hidden;width:240px}.ds-card-hd{padding:10px 14px;border-bottom:1px solid #252a3a;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7394}.ds-card-body{padding:14px;display:flex;justify-content:space-between;align-items:center}.ds-lbl{color:#6b7394;font-size:.75rem;font-weight:500}.ds-val{font-size:.85rem;font-weight:600;font-variant-numeric:tabular-nums}.ds-val small{color:#6b7394;font-size:.7rem;font-weight:400;margin-left:3px}"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Pill showing link state or operating mode.",
+      "html": "<span class=\"ds-badge ds-badge-ok\">Online</span> <span class=\"ds-badge ds-badge-warn\">Manual</span> <span class=\"ds-badge ds-badge-bad\">Offline</span>",
+      "css": ".ds-badge{font-family:Inter,system-ui,sans-serif;padding:3px 8px;border-radius:20px;font-size:.62rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}.ds-badge-ok{background:#22c55e18;color:#22c55e;border:1px solid #22c55e30}.ds-badge-warn{background:#f59e0b18;color:#f59e0b;border:1px solid #f59e0b30}.ds-badge-bad{background:#ef444418;color:#ef4444;border:1px solid #ef444430}"
+    },
+    {
+      "name": "Control Button",
+      "kind": "button",
+      "refersTo": "control-button",
+      "description": "Command button; each command has its own colour. Recorded as it exists.",
+      "html": "<button class=\"ds-ctrl ds-ctrl-start\">Start</button> <button class=\"ds-ctrl ds-ctrl-stop\">Stop</button> <button class=\"ds-ctrl ds-ctrl-auto\">Auto</button>",
+      "css": ".ds-ctrl{font-family:Inter,system-ui,sans-serif;border:none;border-radius:8px;padding:14px 18px;font-size:.78rem;font-weight:700;cursor:pointer;text-transform:uppercase;letter-spacing:.04em;color:#fff;transition:filter .15s,transform .15s}.ds-ctrl:hover{filter:brightness(1.08)}.ds-ctrl:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}.ds-ctrl:active{transform:scale(.97)}.ds-ctrl-start{background:linear-gradient(135deg,#16a34a,#22c55e)}.ds-ctrl-stop{background:linear-gradient(135deg,#dc2626,#ef4444)}.ds-ctrl-auto{background:linear-gradient(135deg,#2563eb,#3b82f6)}"
+    },
+    {
+      "name": "Navigation Tab",
+      "kind": "nav",
+      "description": "Sticky uppercase tabs; the active one is blue with an underline.",
+      "html": "<div class=\"ds-nav\"><button class=\"ds-tab ds-tab-on\">Overview</button><button class=\"ds-tab\">Electrical</button><button class=\"ds-tab\">Log</button></div>",
+      "css": ".ds-nav{display:flex;background:#141720;border-bottom:1px solid #252a3a}.ds-tab{font-family:Inter,system-ui,sans-serif;padding:10px 16px;font-size:.75rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:#6b7394;cursor:pointer;background:none;border:none;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}.ds-tab:hover{color:#dee2ec}.ds-tab:focus-visible{outline:2px solid #3b82f6;outline-offset:-2px}.ds-tab-on{color:#3b82f6;border-bottom-color:#3b82f6}"
+    },
+    {
+      "name": "Annunciator Row",
+      "kind": "custom",
+      "description": "Active alarm rows, or a single all-clear row when none are active.",
+      "html": "<div class=\"ds-ann ds-ann-sd\">Low oil pressure shutdown</div><div class=\"ds-ann ds-ann-w\">Battery under-voltage warning</div><div class=\"ds-ann ds-ann-ok\">No active alarms</div>",
+      "css": ".ds-ann{font-family:Inter,system-ui,sans-serif;padding:8px 12px;border-radius:6px;font-size:.78rem;font-weight:600;margin-bottom:4px;width:280px}.ds-ann-sd{background:#ef444418;border:1px solid #ef444435;color:#fca5a5}.ds-ann-w{background:#f59e0b18;border:1px solid #f59e0b35;color:#fcd34d}.ds-ann-ok{background:#22c55e08;border:1px solid #22c55e20;color:#22c55e}"
+    },
+    {
+      "name": "Confirm Dialog",
+      "kind": "custom",
+      "refersTo": "modal",
+      "description": "Confirmation shown before any command that moves machinery.",
+      "html": "<div class=\"ds-modal\"><h3>Stop engine?</h3><p>The generator will shut down.</p><button class=\"ds-m ds-m-cancel\">Cancel</button> <button class=\"ds-m ds-m-danger\">Stop</button></div>",
+      "css": ".ds-modal{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:12px;padding:24px;width:300px;text-align:center;color:#dee2ec}.ds-modal h3{font-size:1rem;margin:0 0 6px}.ds-modal p{font-size:.8rem;color:#6b7394;margin:0 0 16px}.ds-m{padding:8px 24px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer;border:none}.ds-m:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}.ds-m-cancel{background:#141720;color:#dee2ec;border:1px solid #252a3a}.ds-m-cancel:hover{border-color:#3b82f6}.ds-m-danger{background:#ef4444;color:#fff}.ds-m-danger:hover{filter:brightness(1.1)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Annunciator Panel",
+    "overview": "The interface behaves like the lamp panel on industrial switchgear. Its face is dark and quiet while the generator is healthy, and colour appears only where a state needs to be read: green for running and connected, amber for a warning, red for a shutdown or a lost link. Everything else is neutral text on a dark surface.\n\nTwo surfaces share the system. The web dashboard is the reference: when the two disagree, the dashboard's values are the ones recorded here as normative. The touch panel currently uses its own neutral greys, recorded below as drift, not as a second palette.",
+    "keyCharacteristics": [
+      "Dark, low-glare surfaces in a blue-tinted navy.",
+      "Status colour is information, never decoration.",
+      "Dense cards of labelled readings with right-aligned, tabular numerals.",
+      "Round gauges for the four headline readings.",
+      "Small uppercase labels with wide tracking; large bold numerals."
+    ],
+    "rules": [
+      {
+        "name": "The Lamp Rule",
+        "body": "Green, amber and red mean a state. They are never used for decoration, grouping or emphasis.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tint Rule",
+        "body": "A status fill is the status colour at about 9% opacity with a border at about 19%, with the full colour reserved for the text or lamp.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Any value that updates live uses tabular numerals and right alignment, so digits do not shift as readings change.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "**Do** treat the web dashboard's values as the reference when the two surfaces disagree.",
+      "**Do** keep status colour for status: green, amber and red each mean one thing everywhere.",
+      "**Do** show an unknown reading as `--` and say why the link is down.",
+      "**Do** use tabular, right-aligned numerals for anything that updates live.",
+      "**Do** stay within the panel's registered Montserrat sizes (14, 16, 18, 40 px), or register a new size in the component first."
+    ],
+    "donts": [
+      "**Don't** add new grey neutrals to the touch panel; move it toward the dashboard's navy ramp.",
+      "**Don't** add shadows to cards or other resting surfaces.",
+      "**Don't** treat the control buttons' gradients and seven colours as a pattern to extend; they are recorded, not endorsed.",
+      "**Don't** hand-edit the panel's EEZ-generated files to change layout."
+    ]
+  }
+}
