@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
   CHECK(hours.state == (float) ((0x2A * 3) * 65536 + 0x2B * 3)); CHECK(std::fabs(pa.state - 0x37 * 3 * 0.1f) < 0.01f);
   CHECK(alarm.state == true); CHECK(warn.state == false); CHECK(automode.state == (41 % 3 == 0));
   CHECK(hub.has_fresh_data()); CHECK(hub.get_link_error() == LINK_OK);
-  { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"\"") != std::string::npos); }
+  { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"\"") != std::string::npos); CHECK(js.find("\"online\":true") != std::string::npos); }
   // 2: coil write echo
   CHECK(hub.write_coil(0, true)); CHECK(hub.write_coil(7, true));
   // 3: exception on write to coil 99
@@ -50,6 +50,6 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 300; i++) { hub.update(); hub.loop(); if (i == 3) CHECK(hub.is_connected()); if (i == 4) CHECK(!hub.is_connected()); }
   CHECK(!hub.is_connected()); CHECK(!hub.is_online());
   CHECK(hub.get_link_error() == LINK_GATEWAY_UNREACHABLE);
-  { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"Gateway unreachable\"") != std::string::npos); }
+  { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"Gateway unreachable\"") != std::string::npos); CHECK(js.find("\"online\":false") != std::string::npos); }
   printf(fails ? "FAILED %d\n" : "ALL PASSED\n", fails); return fails;
 }

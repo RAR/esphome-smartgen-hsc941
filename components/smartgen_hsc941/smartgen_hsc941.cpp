@@ -1535,6 +1535,10 @@ void SmartgenHSC941::build_binary_sensors_json(std::string &out) {
 void SmartgenHSC941::build_status_json(std::string &out) {
   out += "{\"connected\":";
   out += this->is_connected() ? "true" : "false";
+  // "connected" only means "not given up yet"; "online" means the values
+  // below are current. UIs must key status displays on "online".
+  out += ",\"online\":";
+  out += this->is_online() ? "true" : "false";
   out += ",\"link_error\":\"";
   out += this->get_link_error_text();
   out += "\",\"sensors\":";

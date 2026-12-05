@@ -47,6 +47,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .hdr-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
 .hdr-sep{width:1px;height:18px;background:var(--border);margin:0 2px;flex-shrink:0}
 .badge-ok{background:#16a34a;color:#fff}
+.badge-unk{background:var(--card);color:var(--text);border:1px solid var(--border)}
 .badge-warn{background:#d97706;color:#fff;animation:pulse-warn 1.5s infinite}
 .badge-sd{background:#dc2626;color:#fff;animation:pulse-sd 1s infinite}
 @keyframes pulse-warn{0%,100%{opacity:1}50%{opacity:.6}}
@@ -104,6 +105,16 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .main{max-width:1400px;margin:0 auto;padding:16px 20px 80px}
 @media(min-width:769px){.main{margin-left:76px;max-width:calc(1400px + 76px)}}
 .row{display:grid;gap:12px;margin-bottom:12px}
+.st-band{display:flex;align-items:center;gap:16px;padding:18px 20px;margin-bottom:16px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.st-band.ok{background:var(--green-bg);border-color:#22c55e35}
+.st-band.w{background:var(--orange-bg);border-color:#f59e0b35}
+.st-band.sd{background:var(--red-bg);border-color:#ef444435}
+.st-band .lamp{width:18px;height:18px;border-radius:50%;flex-shrink:0}
+.st-band .lamp.off{background:none;border:2px solid var(--dim)}
+.st-head{font-size:1.5rem;font-weight:700;line-height:1.2;letter-spacing:-.02em;margin:0;text-wrap:balance}
+.st-sub{font-size:.85rem;line-height:1.4;margin:4px 0 0;font-variant-numeric:tabular-nums}
+.st-sub:empty{display:none}
+@media(max-width:600px){.st-band{gap:12px;padding:14px}.st-head{font-size:1.25rem}}
 .r-gauges{grid-template-columns:repeat(4,1fr)}
 .r-dual{grid-template-columns:1fr 1fr}
 .r-triple{grid-template-columns:1fr 1fr 1fr}
@@ -157,6 +168,9 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .ann-active .ann-icon{width:18px;height:18px;flex-shrink:0}
 .ann-ok{display:flex;align-items:center;gap:10px;padding:16px;border-radius:8px;background:#22c55e08;border:1px solid #22c55e20;color:var(--green);font-size:.82rem;font-weight:600}
 .ann-ok svg{width:20px;height:20px;flex-shrink:0}
+.ann-unk{display:flex;align-items:flex-start;gap:10px;padding:16px;border-radius:8px;background:var(--surface);border:1px solid var(--border);color:var(--text);font-size:.82rem;font-weight:600;line-height:1.4}
+.ann-unk svg{width:20px;height:20px;flex-shrink:0;margin-top:1px}
+.ann-unk span{display:block;font-weight:400;margin-top:2px}
 .ann-toggle{display:flex;align-items:center;gap:6px;margin-top:8px;padding:0;background:none;border:none;color:var(--dim);font-size:.65rem;cursor:pointer;letter-spacing:.04em;text-transform:uppercase;font-weight:600;transition:color .2s}
 .ann-toggle:hover{color:var(--accent)}
 .ann-toggle svg{width:12px;height:12px;transition:transform .2s}
@@ -210,6 +224,14 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .sb-btn:hover{color:var(--text);border-color:var(--faint)}
 .sb-btn.active{border-color:var(--cyan);color:var(--cyan);box-shadow:0 0 6px rgba(34,211,238,.25)}
 .sb-btn:active{transform:scale(.92)}
+.sb-btn:disabled,.fab-item-btn:disabled,.ex-btn:disabled{opacity:.35;cursor:not-allowed;transform:none;box-shadow:none}
+.sb-btn:disabled::before{display:none}
+.sb-btn:disabled:hover{color:var(--dim);border-color:var(--border)}
+.sb-btn.busy,.fab-item-btn.busy{opacity:1;border-color:var(--blue);color:var(--blue);animation:ctl-busy 1.2s ease-in-out infinite}
+@keyframes ctl-busy{0%,100%{opacity:1}50%{opacity:.55}}
+.ctl-note{font-size:.75rem;line-height:1.3;color:var(--text);text-align:center;padding:8px 6px 0;margin:0}
+.fab-menu .ctl-note{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 12px;max-width:220px}
+@media(prefers-reduced-motion:reduce){.sb-btn.busy,.fab-item-btn.busy{animation:none}}
 .sb-btn svg{width:18px;height:18px;pointer-events:none;flex-shrink:0}
 .sb-btn .sb-lbl{font-size:.5rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1;pointer-events:none;white-space:nowrap}
 .sb-divider{width:32px;height:1px;background:var(--border);margin:2px 0;flex-shrink:0}
@@ -222,7 +244,8 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .fab-toggle.open{transform:rotate(45deg)}
 .fab-toggle svg{width:24px;height:24px;pointer-events:none}
 .fab-menu{display:flex;flex-direction:column-reverse;align-items:center;gap:8px;padding-bottom:12px;opacity:0;pointer-events:none;transform:translateY(10px);transition:opacity .2s,transform .2s}
-.fab-wrap.open .fab-menu{opacity:1;pointer-events:auto;transform:translateY(0)}
+.fab-menu{visibility:hidden}
+.fab-wrap.open .fab-menu{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}
 .fab-item{display:flex;align-items:center;gap:8px}
 .fab-item-btn{width:42px;height:42px;border:none;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.35);transition:transform .12s}
 .fab-item-btn:active{transform:scale(.9)}
@@ -245,7 +268,8 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 /* ── Toast ── */
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--card);border:1px solid var(--border);color:var(--text);padding:10px 20px;border-radius:8px;font-size:.78rem;font-weight:600;z-index:200;transition:transform .3s cubic-bezier(.4,0,.2,1);pointer-events:none}
 .toast.show{transform:translateX(-50%) translateY(0)}
-.toast.ok{border-color:#22c55e40}.toast.err{border-color:#ef444440}
+.toast{max-width:calc(100vw - 32px);text-align:center}
+.toast.ok{border-color:#22c55e}.toast.err{border-color:#ef4444}.toast.wait{border-color:var(--blue)}
 
 /* ── Runtime bar ── */
 .runtime-row{display:flex;gap:16px;flex-wrap:wrap}
@@ -383,7 +407,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 @media(max-width:600px){.hdr-btn{padding:2px 6px;font-size:.56rem}.hdr-btn svg{width:.56rem;height:.56rem}}
 @media(max-width:380px){.hdr-btn{padding:2px 5px;font-size:.52rem}.hdr-btn svg{width:.52rem;height:.52rem}}
 /* ── PIN Lock Overlay ── */
-.pin-ov{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:200;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s}.pin-ov.show{opacity:1;pointer-events:auto}
+.pin-ov{position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:200;display:flex;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility 0s .2s}.pin-ov.show{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .2s}
 .pin-box{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px 20px;width:280px;text-align:center}
 .pin-box h3{margin:0 0 4px;font-size:.95rem}.pin-sub{font-size:.7rem;color:var(--dim);margin-bottom:14px}
 .pin-dg{display:flex;gap:8px;justify-content:center;margin-bottom:14px}
@@ -419,6 +443,32 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .cfg-raw-tbl .rr-dec{text-align:right;width:50px}
 .cfg-lbl{color:var(--dim);font-size:.62rem;font-weight:400;margin-left:4px}
 
+/* Phone: the header row belongs to the status badges. The product name gives
+   way (the logo stays), the offline reason and mode live in the status band,
+   and every control gets a full-height touch area. */
+@media(max-width:600px){
+.hdr{min-height:44px}
+.hdr-left>div:not(.hdr-logo){display:none}
+.hdr-right{gap:6px;flex:1;min-width:0;justify-content:flex-end}
+.hdr-sep{margin:0 2px}
+.badge,.unit-toggle,.hdr-btn{font-size:.66rem;padding:3px 7px}
+.hdr-btn svg{width:.66rem;height:.66rem}
+.badge-why,#modeBadge{display:none!important}
+.hdr-btn,.unit-toggle{position:relative}
+.hdr-btn::after,.unit-toggle::after{content:'';position:absolute;inset:-12px -3px}
+.nav{padding:0;top:44px}
+.nav-tabs{flex:1 0 100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+.nav-tabs::-webkit-scrollbar{display:none}
+.nav-tab{flex:1 0 auto;padding:15px 6px;font-size:.68rem;letter-spacing:0}
+.env-bar{width:100%;margin:0;padding:4px 12px;justify-content:flex-end}
+}
+@media(max-width:380px){
+.hdr{padding:8px}
+.hdr-sep{display:none}
+.hdr-right{gap:4px}
+.badge,.unit-toggle,.hdr-btn{font-size:.62rem;padding:3px 6px}
+.nav-tab{padding:15px 4px;font-size:.64rem}
+}
 </style>
 </head>
 <body>
@@ -438,7 +488,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
   <button class="unit-toggle" id="unitToggle" onclick="toggleUnit()">&deg;C</button>
   <button class="unit-toggle" id="pressToggle" onclick="togglePress()">kPa</button>
   <div class="hdr-sep"></div>
-  <span class="badge badge-ok" id="alarmBadge">OK</span>
+  <span class="badge badge-unk" id="alarmBadge">Unknown</span>
   <span class="badge badge-disc" id="connBadge">OFFLINE</span>
   <span class="badge badge-mode" id="modeBadge">---</span>
  </div>
@@ -459,36 +509,42 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 </nav>
 
 <!-- Sidebar Controls (desktop) -->
-<aside class="sidebar" id="sidebar">
- <button class="sb-btn" id="sbStart" onclick="confirmCmd(0,'Start Engine','Send START command to the generator?')">
+<aside class="sidebar" id="sidebar" aria-label="Generator controls">
+ <button class="sb-btn" id="sbStart" onclick="cmd(0)">
   <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6,3 20,12 6,21"/></svg><span class="sb-lbl">Start</span>
  </button>
- <button class="sb-btn" id="sbStop" onclick="confirmCmd(1,'Stop Engine','Send STOP command to the generator?','danger')">
+ <button class="sb-btn" id="sbStop" onclick="cmd(1)">
   <svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span class="sb-lbl">Stop</span>
  </button>
  <div class="sb-divider"></div>
- <button class="sb-btn" id="sbAuto" onclick="confirmCmd(3,'Auto Mode','Switch to AUTO mode?')">
+ <button class="sb-btn" id="sbAuto" onclick="cmd(3)">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg><span class="sb-lbl">Auto</span>
  </button>
- <button class="sb-btn" id="sbManual" onclick="confirmCmd(4,'Manual Mode','Switch to MANUAL mode?')">
+ <button class="sb-btn" id="sbManual" onclick="cmd(4)">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 00-4 0"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 9.5V5a2 2 0 00-4 0v9"/><path d="M18 11a2 2 0 014 0v3a8 8 0 01-8 8h-2c-2.5 0-3.8-.5-5.5-2L4 16.5a2 2 0 013-2.5L8 15"/></svg><span class="sb-lbl">Manual</span>
  </button>
  <div class="sb-divider"></div>
- <button class="sb-btn" id="sbXferOn" onclick="confirmCmd(6,'Close Transfer Switch','Transfer load to generator?')">
+ <button class="sb-btn" id="sbXferOn" onclick="cmd(6)">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><path d="M12 2v10"/></svg><span class="sb-lbl">Xfer On</span>
  </button>
- <button class="sb-btn" id="sbXferOff" onclick="confirmCmd(5,'Open Transfer Switch','Transfer load to mains?','danger')">
+ <button class="sb-btn" id="sbXferOff" onclick="cmd(5)">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="4" y1="6" x2="18" y2="16"/></svg><span class="sb-lbl">Xfer Off</span>
  </button>
  <div class="sb-divider"></div>
- <button class="sb-btn" onclick="confirmCmd(7,'Fault Reset','Reset all active faults?')">
+ <button class="sb-btn" id="sbReset" onclick="cmd(7)">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg><span class="sb-lbl">Reset</span>
  </button>
+<p class="ctl-note" id="sbNote" hidden>Controls are off until the controller is back</p>
 </aside>
 
 <main class="main">
 
 <div class="section active" id="sec-monitor">
+<!-- The one-glance answer: is it running and healthy? -->
+<div class="st-band" id="stBand">
+ <span class="lamp off" id="stLamp"></span>
+ <div><h1 class="st-head" id="stHead" role="status">Connecting</h1><p class="st-sub" id="stSub"></p></div>
+</div>
 <!-- Gauges Row -->
 <div class="row r-gauges">
  <div class="card"><div class="card-body gauge-wrap" id="gVolt"></div></div>
@@ -757,53 +813,53 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 
 <!-- FAB Controls (mobile) -->
 <div class="fab-wrap" id="fabWrap">
- <button class="fab-toggle" id="fabToggle" onclick="toggleFab()">
+ <button class="fab-toggle" id="fabToggle" onclick="toggleFab()" aria-label="Generator controls" aria-expanded="false">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/></svg>
  </button>
  <div class="fab-menu" id="fabMenu">
-  <div class="fab-item"><span class="fab-label">Start</span><button class="fab-item-btn btn-start" onclick="confirmCmd(0,'Start Engine','Send START command to the generator?');closeFab()"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6,3 20,12 6,21"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Stop</span><button class="fab-item-btn btn-stop" onclick="confirmCmd(1,'Stop Engine','Send STOP command to the generator?','danger');closeFab()"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Auto</span><button class="fab-item-btn btn-auto" onclick="confirmCmd(3,'Auto Mode','Switch to AUTO mode?');closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Manual</span><button class="fab-item-btn btn-manual" onclick="confirmCmd(4,'Manual Mode','Switch to MANUAL mode?');closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 00-4 0"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 9.5V5a2 2 0 00-4 0v9"/><path d="M18 11a2 2 0 014 0v3a8 8 0 01-8 8h-2c-2.5 0-3.8-.5-5.5-2L4 16.5a2 2 0 013-2.5L8 15"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Xfer On</span><button class="fab-item-btn btn-gen-on" onclick="confirmCmd(6,'Close Transfer Switch','Transfer load to generator?');closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><path d="M12 2v10"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Xfer Off</span><button class="fab-item-btn btn-gen-off" onclick="confirmCmd(5,'Open Transfer Switch','Transfer load to mains?','danger');closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="4" y1="6" x2="18" y2="16"/></svg></button></div>
-  <div class="fab-item"><span class="fab-label">Reset</span><button class="fab-item-btn btn-reset" onclick="confirmCmd(7,'Fault Reset','Reset all active faults?');closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Start</span><button aria-label="Start" class="fab-item-btn btn-start" onclick="cmd(0);closeFab()"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6,3 20,12 6,21"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Stop</span><button aria-label="Stop" class="fab-item-btn btn-stop" onclick="cmd(1);closeFab()"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Auto</span><button aria-label="Auto" class="fab-item-btn btn-auto" onclick="cmd(3);closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Manual</span><button aria-label="Manual" class="fab-item-btn btn-manual" onclick="cmd(4);closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 00-4 0"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 9.5V5a2 2 0 00-4 0v9"/><path d="M18 11a2 2 0 014 0v3a8 8 0 01-8 8h-2c-2.5 0-3.8-.5-5.5-2L4 16.5a2 2 0 013-2.5L8 15"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Xfer On</span><button aria-label="Transfer to generator" class="fab-item-btn btn-gen-on" onclick="cmd(6);closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><path d="M12 2v10"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Xfer Off</span><button aria-label="Transfer to mains" class="fab-item-btn btn-gen-off" onclick="cmd(5);closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18.36 6.64A9 9 0 0120.77 15"/><path d="M5.64 6.64A9 9 0 003.23 15"/><circle cx="12" cy="20" r="1"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="4" y1="6" x2="18" y2="16"/></svg></button></div>
+  <div class="fab-item"><span class="fab-label" aria-hidden="true">Reset</span><button aria-label="Reset faults" class="fab-item-btn btn-reset" onclick="cmd(7);closeFab()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg></button></div>
  </div>
 </div>
 
 <!-- Confirm Modal -->
 <div class="modal-overlay" id="confirmModal">
- <div class="modal">
+ <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMsg">
   <h3 id="modalTitle">Confirm</h3>
   <p id="modalMsg">Are you sure?</p>
   <div class="modal-btns">
-   <button class="m-cancel" onclick="closeModal()">Cancel</button>
-   <button class="m-confirm" id="modalOk" onclick="execCmd()">Confirm</button>
+   <button class="m-cancel" id="modalCancel" onclick="closeModal()">Cancel</button>
+   <button class="m-confirm" id="modalOk" onclick="modalConfirm()">Confirm</button>
   </div>
  </div>
 </div>
 
 <!-- PIN Lock Modal -->
 <div class="pin-ov" id="pinOverlay">
- <div class="pin-box">
+ <div class="pin-box" role="dialog" aria-modal="true" aria-labelledby="pinTitle" aria-describedby="pinSub">
   <h3 id="pinTitle">Enter PIN</h3>
   <div class="pin-sub" id="pinSub">PIN required for control actions</div>
   <div class="pin-dg">
-   <input type="tel" maxlength="1" id="pin0" oninput="pinAdv(this,1)" onkeydown="pinBk(event,0)">
-   <input type="tel" maxlength="1" id="pin1" oninput="pinAdv(this,2)" onkeydown="pinBk(event,1)">
-   <input type="tel" maxlength="1" id="pin2" oninput="pinAdv(this,3)" onkeydown="pinBk(event,2)">
-   <input type="tel" maxlength="1" id="pin3" oninput="pinAdv(this,null)" onkeydown="pinBk(event,3)">
+   <input type="tel" maxlength="1" id="pin0" inputmode="numeric" autocomplete="off" aria-label="PIN digit 1 of 4" oninput="pinAdv(this,1)" onkeydown="pinBk(event,0)">
+   <input type="tel" maxlength="1" id="pin1" inputmode="numeric" autocomplete="off" aria-label="PIN digit 2 of 4" oninput="pinAdv(this,2)" onkeydown="pinBk(event,1)">
+   <input type="tel" maxlength="1" id="pin2" inputmode="numeric" autocomplete="off" aria-label="PIN digit 3 of 4" oninput="pinAdv(this,3)" onkeydown="pinBk(event,2)">
+   <input type="tel" maxlength="1" id="pin3" inputmode="numeric" autocomplete="off" aria-label="PIN digit 4 of 4" oninput="pinAdv(this,null)" onkeydown="pinBk(event,3)">
   </div>
   <div class="pin-btns">
    <button class="pin-cn" onclick="closePinModal()">Cancel</button>
    <button class="pin-ok" id="pinOkBtn" onclick="pinOk()">Unlock</button>
   </div>
-  <div class="pin-msg" id="pinMsg"></div>
+  <div class="pin-msg" id="pinMsg" role="alert"></div>
  </div>
 </div>
 
 <!-- Toast -->
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 /* ── Theme toggle ── */
@@ -855,6 +911,39 @@ function mkGauge(containerId,label,unit,min,max,color,decimals){
  };
 }
 
+/* ── Status sentence ── */
+const ENG_STATES=['Standby','Preheat','Fuel Output','Crank','Crank Rest','Safety On','Start Idle','Warming Up','Wait On-load','Running','Cooling','Stop Idle','ETS','Wait Stop','Stop Fail'];
+// Returns {t:tone,h:headline,p:detail}. Tone: ok | w | sd | idle (healthy, at rest) | unk.
+function statusOf(live,d,s,b,sdL,wL){
+ if(!live)return{t:'unk',h:d.connected?'Connecting to the controller':'No contact with the controller',
+  p:(d.connected?'Waiting for the first reading.':(d.link_error?d.link_error+'. ':'')+'Readings and alarms are not shown until it is back.')};
+ const short=l=>l.replace(/ (SD|Warning)\b/,'').replace(/ \((calc|input)\)/,'');
+ const more=L=>L.length>1?', and '+(L.length-1)+' more':'';
+ const mode=b.auto_mode?'Auto':b.manual_mode?'Manual':b.stop_mode?'Stop':'';
+ const mains=d.mains_ok===false?'Mains power is down.':'';
+ const es=s.eng_status!=null?Math.floor(s.eng_status):null;
+ const ph=es==null?(s.rpm>100?'run':'off'):es===0?'off':es<=4?'start':es<=9?'run':'stop';
+ const join=a=>a.filter(Boolean).join(' ');
+ if(b.estop)return{t:'sd',h:'Emergency stop is active',p:'The engine cannot run until the emergency stop is released and faults are reset.'};
+ if(sdL.length)return{t:'sd',h:'Shut down: '+short(sdL[0])+more(sdL),p:join(['The controller stopped the engine on a fault. Clear the cause, then reset faults.',wL.length?'Also '+wL.length+(wL.length>1?' warnings.':' warning.'):'',mains])};
+ const warn=wL.length?short(wL[0])+more(wL):'';
+ if(ph==='run'||ph==='start'||ph==='stop'){
+  const load=s.total_kw!=null?s.total_kw.toFixed(1)+' kW'+(s.load_pct!=null?', '+Math.round(s.load_pct)+'% load.':'.'):'';
+  const h=ph==='start'?'Starting':ph==='stop'?'Stopping':b.on_load?'Running and carrying the load':'Running, not carrying the load';
+  return{t:warn?'w':'ok',h:warn?(ph==='run'?'Running':h)+', with a warning: '+warn:h,
+   p:join([mode?mode+' mode.':'',ph==='run'?(b.on_load?load:''):'Engine: '+(ENG_STATES[es]||es)+'.',mains])};
+ }
+ const self=mode==='Auto'?'It will start by itself if mains power fails.':'It will not start by itself if mains power fails.';
+ const h=mode==='Auto'?'Standing by in Auto':mode==='Manual'?'Stopped, in Manual':mode==='Stop'?'Stopped, in Stop mode':'Stopped';
+ return{t:warn||mode!=='Auto'?'w':'idle',h:warn?h+', with a warning: '+warn:h,p:join([self,mains])};
+}
+function setStatus(st){
+ const band=document.getElementById('stBand');if(!band)return;
+ band.className='st-band '+(st.t==='idle'||st.t==='unk'?'':st.t);
+ document.getElementById('stLamp').className='lamp '+({ok:'green',idle:'green',w:'amber',sd:'red'}[st.t]||'off');
+ const h=document.getElementById('stHead');if(h.textContent!==st.h)h.textContent=st.h;
+ document.getElementById('stSub').textContent=st.p||'';
+}
 const G={};
 function initGauges(){
  G.volt=mkGauge('gVolt','Voltage','V',0,500,'#60a5fa',0);
@@ -913,17 +1002,27 @@ function f(v,d){if(v===null||v===undefined)return'--';return typeof v==='number'
 function update(d){
  if(!d)return;
  lastData=d;
+ // "live" = the device holds current readings. Without it every status flag
+ // in the payload is a default, not a fact, so nothing below may read as
+ // "off", "clear" or "normal".
+ const live=d.online!==undefined?!!d.online:!!d.connected;
+ if(live){lostAt=null;}else if(wasLive){lostAt=new Date();}
+ wasLive=live;
  // Connection
  const cb=document.getElementById('connBadge');
- if(d.connected){cb.textContent='ONLINE';cb.className='badge badge-conn';}
- else{cb.textContent=d.link_error?'OFFLINE: '+d.link_error:'OFFLINE';cb.className='badge badge-disc';}
+ if(live){cb.textContent='ONLINE';cb.className='badge badge-conn';}
+ else if(d.connected){cb.textContent='CONNECTING';cb.className='badge badge-unk';}
+ else{cb.innerHTML='OFFLINE'+(d.link_error?'<span class="badge-why">: '+esc(d.link_error)+'</span>':'');cb.className='badge badge-disc';}
  // Mode
- const mb=document.getElementById('modeBadge');const b=d.binary||{};
+ const mb=document.getElementById('modeBadge');const b=live?(d.binary||{}):{};
+ mb.style.display=live?'':'none';
  if(b.auto_mode){mb.textContent='AUTO';mb.className='badge badge-auto';}
  else if(b.manual_mode){mb.textContent='MANUAL';mb.className='badge badge-manual';}
  else if(b.stop_mode){mb.textContent='STOP';mb.className='badge badge-stop';}
  else{mb.textContent='---';mb.className='badge badge-mode';}
- const s=d.sensors||{};
+ const s=live?(d.sensors||{}):{};
+ setControlsLive(live);
+ trackPending(live,s,b);
  // Sidebar active states
  const sa=(id,on)=>{const e=document.getElementById(id);if(e)e.classList.toggle('active',!!on);};
  sa('sbAuto',b.auto_mode);sa('sbManual',b.manual_mode);
@@ -954,7 +1053,6 @@ function update(d){
  const t=[['v_ab','gen_vab'],['v_bc','gen_vbc'],['v_ca','gen_vca'],['v_tkw','total_kw'],['v_kvar','kvar'],['v_kva','kva'],['v_pf','pf']];
  t.forEach(([el,k])=>{const e=document.getElementById(el);if(e)e.textContent=f(s[k]);});
  // Engine
- const ENG_STATES=['Standby','Preheat','Fuel Output','Crank','Crank Rest','Safety On','Start Idle','Warming Up','Wait On-load','Running','Cooling','Stop Idle','ETS','Wait Stop','Stop Fail'];
  const AUTO_STATES=['Standby','Mains OK Delay','Mains Fail Delay','Start Delay','Starting','Warm-up','ATS Close Delay','On Load','Mains Return Delay','Cool Down','ATS Open Delay','ATS Opened','Stop Delay','Stopping'];
  const eng=[['v_bv','batt_v'],['v_cv','charge_v'],['v_rpm2','rpm'],['v_aux','aux1']];
  eng.forEach(([el,k])=>{const e=document.getElementById(el);if(e)e.textContent=f(s[k]);});
@@ -969,7 +1067,7 @@ function update(d){
  // Runtime
  let hours=s.total_hours!=null?Math.floor(s.total_hours):0;
  let mins=s.total_min!=null?Math.floor(s.total_min):0;
- document.getElementById('rt_hrs').textContent=hours.toLocaleString()+'h '+String(mins).padStart(2,'0')+'m';
+ document.getElementById('rt_hrs').textContent=s.total_hours!=null?hours.toLocaleString()+'h '+String(mins).padStart(2,'0')+'m':'--';
  document.getElementById('rt_starts').textContent=s.total_starts!=null?Math.floor(s.total_starts).toLocaleString():'--';
  document.getElementById('rt_kwh').textContent=s.total_kwh!=null?Math.floor(s.total_kwh).toLocaleString():'--';
  document.getElementById('rt_fw').textContent=s.sw_ver!=null?'v'+f(s.sw_ver,1):'--';
@@ -980,25 +1078,40 @@ function update(d){
   document.getElementById('hdrTime').textContent='Controller '+ts;
  }
  // Annunciator — active alarms summary + full grid
- let sdCount=0,wCount=0;
+ // The common flags only say "something below is lit". Count and list the
+ // named alarms; fall back to the common flag when it is lit on its own.
+ const COMMON={alarm:1,warning:1,shutdown:1};
+ const named=t=>ANN.some(a=>a.t===t&&!COMMON[a.k]&&b[a.k]===true);
+ const hasSd=named('sd'),hasW=named('w');
+ const sdL=[],wL=[];
  let activeHtml='';
  ANN.forEach(a=>{
   const on=b[a.k]===true;
-  if(on){
-   if(a.t==='sd')sdCount++;else wCount++;
-   const icon=a.t==='sd'
+  // "Common Alarm" lights for warnings and shutdowns alike, so on its own it
+  // is reported at warning level; a real shutdown also lights Common Shutdown.
+  const dup=a.k==='alarm'?(hasSd||hasW||b.shutdown===true||b.warning===true):(COMMON[a.k]&&(a.t==='sd'?hasSd:hasW));
+  const sev=a.k==='alarm'?'w':a.t;
+  if(on&&!dup){
+   (sev==='sd'?sdL:wL).push(a.l);
+   const icon=sev==='sd'
     ?'<svg class="ann-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>'
     :'<svg class="ann-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
-   activeHtml+=`<div class="ann-active ${a.t==='sd'?'sd':'w'}">${icon}<span>${a.l}</span></div>`;
+   activeHtml+=`<div class="ann-active ${sev==='sd'?'sd':'w'}">${icon}<span>${a.l}</span></div>`;
   }
   const lamp=document.getElementById('lmp_'+a.k);
   const row=document.getElementById('ann_'+a.k);
   if(lamp)lamp.className='lamp '+(on?(a.t==='w'?'amber':'red'):'off');
   if(row)row.className='ann'+(on?(a.t==='w'?' active-w':' active-sd'):'');
  });
+ const sdCount=sdL.length,wCount=wL.length;
+ setStatus(statusOf(live,d,s,b,sdL,wL));
  const summary=document.getElementById('annSummary');
  if(summary){
-  if(sdCount===0&&wCount===0){
+  if(!live){
+   const since=lostAt?' since '+lostAt.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+   const why=d.connected?'Waiting for the first reading.':(d.link_error?d.link_error+'.':'');
+   summary.innerHTML='<div class="ann-unk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 015.8 1c0 2-3 2.5-3 4.5"/><line x1="12" y1="17.5" x2="12.01" y2="17.5"/></svg><div>Status unknown: no contact with the controller'+since+'<span>'+esc(why)+' Alarms cannot be shown until it is back.</span></div></div>';
+  } else if(sdCount===0&&wCount===0){
    summary.innerHTML='<div class="ann-ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>All systems normal — no active alarms</div>';
   } else {
    summary.innerHTML='<div class="ann-active-list">'+activeHtml+'</div>';
@@ -1006,7 +1119,8 @@ function update(d){
  }
  // Header alarm badge
  const ab=document.getElementById('alarmBadge');
- if(b.estop){ab.textContent='E-STOP';ab.className='badge badge-sd';}
+ if(!live){ab.textContent='UNKNOWN';ab.className='badge badge-unk';}
+ else if(b.estop){ab.textContent='E-STOP';ab.className='badge badge-sd';}
  else if(sdCount>0){ab.textContent=sdCount+' SHUTDOWN';ab.className='badge badge-sd';}
  else if(wCount>0){ab.textContent=wCount+' WARNING';ab.className='badge badge-warn';}
  else{ab.textContent='OK';ab.className='badge badge-ok';}
@@ -1018,7 +1132,7 @@ function update(d){
   if(lamp)lamp.className='lamp '+(on?io.c:'off');
   if(row)row.className='io-item '+(on?'on-'+io.c:'off-state');
   const st=row?row.querySelector('.io-state'):null;
-  if(st)st.textContent=on?'ON':'OFF';
+  if(st)st.textContent=live?(on?'ON':'OFF'):'--';
  });
  // Ambient temperature
  if(d.ambient_temp!=null){
@@ -1041,38 +1155,106 @@ function update(d){
 }
 
 /* ── Polling ── */
-let fails=0;
+let fails=0,wasLive=false,lostAt=null;
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function poll(){
  fetch('/api/status').then(r=>r.json()).then(d=>{fails=0;update(d);}).catch(()=>{
-  fails++;
-  const cb=document.getElementById('connBadge');
-  cb.textContent=fails>2?'NO LINK':'...';cb.className='badge badge-disc';
+  // One or two missed polls are noise. After that the readings on screen are
+  // stale, so replace them with the same "unknown" state as a lost controller.
+  if(++fails===3)update({connected:false,online:false,link_error:'This page cannot reach the monitor',sensors:{},binary:{}});
  });
 }
 
-/* ── Command with confirmation ── */
-let pendingCoil=null;
-function confirmCmd(coil,title,msg,style){
- if(requirePin(function(){confirmCmd(coil,title,msg,style);}))return;
- pendingCoil=coil;
- document.getElementById('modalTitle').textContent=title;
- document.getElementById('modalMsg').textContent=msg;
- const ok=document.getElementById('modalOk');
- ok.className=style==='danger'?'m-danger':'m-confirm';
- ok.textContent='Confirm';
- document.getElementById('confirmModal').classList.add('show');
+/* ── Commands: confirm, send, report what the machine did ── */
+// done(sensors,binary) says when the controller has visibly acted on a command.
+const CMDS={
+ 0:{ids:['sbStart'],name:'Start engine',title:'Start the engine?',msg:'The generator will crank and run.',wait:'Starting: waiting for the engine to run',ok:'Engine is running',late:'Start was accepted, but the engine is not running yet',done:(s,b)=>s.rpm!=null&&s.rpm>100},
+ 1:{ids:['sbStop'],name:'Stop engine',danger:1,title:'Stop the engine?',msg:'The generator will shut down. If the house is running on it, the house loses that power.',wait:'Stopping: waiting for the engine to stop',ok:'Engine is stopping',late:'Stop was accepted, but the engine is still running',done:(s,b)=>s.rpm!=null&&(s.rpm<=0||s.eng_status>=10)},
+ 3:{ids:['sbAuto'],name:'Switch to Auto',title:'Switch to Auto?',msg:'The controller will start and stop the generator by itself when mains power fails and returns.',wait:'Switching to Auto',ok:'Now in Auto',late:'Auto was accepted, but the controller has not changed mode',done:(s,b)=>!!b.auto_mode},
+ 4:{ids:['sbManual'],name:'Switch to Manual',title:'Switch to Manual?',msg:'The generator will no longer start by itself if mains power fails.',wait:'Switching to Manual',ok:'Now in Manual',late:'Manual was accepted, but the controller has not changed mode',done:(s,b)=>!!b.manual_mode},
+ 6:{ids:['sbXferOn'],name:'Transfer to generator',title:'Transfer the load to the generator?',msg:'The house will be supplied by the generator.',wait:'Transferring to the generator',ok:'Load is on the generator',late:'Transfer was accepted, but the switch has not closed',done:(s,b)=>!!b.on_load},
+ 5:{ids:['sbXferOff'],name:'Transfer to mains',danger:1,title:'Transfer the load to mains?',msg:'The house will be supplied by mains. If mains is down, the house loses power.',wait:'Transferring to mains',ok:'Load is off the generator',late:'Transfer was accepted, but the switch has not opened',done:(s,b)=>'on_load' in b&&!b.on_load},
+ 7:{ids:['sbReset'],name:'Reset faults',title:'Reset faults?',msg:'Clears the controller\'s active alarms. A fault that is still present will come back.',ok:'Fault reset accepted'}
+};
+let pending=null,ctlLive=false,modalRun=null,modalOpener=null;
+function setControlsLive(live){
+ ctlLive=live;
+ const off=!live||!!pending;
+ document.querySelectorAll('.sb-btn,.fab-item-btn').forEach(e=>{e.disabled=off;});
+ const rb=document.getElementById('exRunBtn');if(rb)rb.disabled=off;
+ const n=document.getElementById('sbNote');if(n)n.hidden=live;
+ let fn=document.getElementById('fabNote');
+ if(!fn){const m=document.querySelector('.fab-menu');if(m){fn=document.createElement('p');fn.id='fabNote';fn.className='ctl-note';fn.textContent='Controls are off until the controller is back';m.appendChild(fn);}}
+ if(fn)fn.hidden=live;
 }
-function closeModal(){document.getElementById('confirmModal').classList.remove('show');pendingCoil=null;}
-function execCmd(){
- if(pendingCoil===null)return;
- const coil=pendingCoil;closeModal();
+function setBusy(c,on){Object.keys(CMDS).forEach(k=>CMDS[k].ids.forEach(id=>{const e=document.getElementById(id);if(e)e.classList.toggle('busy',on&&CMDS[k]===c);}));}
+function trackPending(live,s,b){
+ if(!pending)return;
+ const c=pending.c;
+ if(!live){endPending('Lost contact with the controller before "'+c.name+'" could be confirmed','err');return;}
+ // Only judge readings polled after the controller accepted the command.
+ if(!pending.accepted)return;
+ if(c.done(s,b)){endPending(c.ok,'ok');return;}
+ if(Date.now()>pending.until)endPending(c.late,'err');
+}
+function endPending(msg,cls){setBusy(pending.c,false);pending=null;setControlsLive(ctlLive);toast(msg,cls,cls==='ok'?3000:7000);}
+function cmd(coil){
+ const c=CMDS[coil];if(!c||!ctlLive||pending)return;
+ askConfirm({title:c.title,msg:c.msg,ok:c.name,danger:c.danger,pin:true,run:()=>sendCmd(coil)});
+}
+function sendCmd(coil){
+ const c=CMDS[coil];
+ pending={c:c,accepted:false,until:Date.now()+30000};
+ setBusy(c,true);setControlsLive(ctlLive);
+ toast(c.name+': sending','wait',0);
  fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({coil:coil})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Command sent successfully':'Command failed',d.ok?'ok':'err');setTimeout(poll,500);})
- .catch(()=>toast('Communication error','err'));
+ .then(r=>r.json()).then(d=>{
+  if(!d.ok){endPending(c.name+' failed: '+(d.error||'the controller did not accept it'),'err');return;}
+  if(!c.done){endPending(c.ok,'ok');setTimeout(poll,500);return;}
+  // Accepted. Hold the pending state until a later poll shows the result.
+  toast(c.wait,'wait',0);
+  setTimeout(()=>{if(pending&&pending.c===c)pending.accepted=true;poll();},700);
+ })
+ .catch(()=>endPending(c.name+' failed: this page cannot reach the monitor','err'));
 }
-function toast(msg,cls){
+/* One confirmation dialog for every action that changes something. */
+function askConfirm(o){
+ if(o.pin&&requirePin(function(){askConfirm(o);}))return;
+ modalRun=o.run;modalOpener=document.activeElement;
+ document.getElementById('modalTitle').textContent=o.title;
+ document.getElementById('modalMsg').textContent=o.msg;
+ const ok=document.getElementById('modalOk');
+ ok.className=o.danger?'m-danger':'m-confirm';
+ ok.textContent=o.ok;
+ document.getElementById('confirmModal').classList.add('show');
+ document.getElementById('modalCancel').focus();
+}
+function closeModal(){
+ document.getElementById('confirmModal').classList.remove('show');modalRun=null;
+ if(modalOpener&&modalOpener.focus&&document.contains(modalOpener))modalOpener.focus();
+ modalOpener=null;
+}
+function modalConfirm(){const run=modalRun;closeModal();if(run)run();}
+document.getElementById('confirmModal').addEventListener('mousedown',function(e){if(e.target===this)closeModal();});
+// Escape closes the open dialog; Tab stays inside it; Enter submits the PIN.
+document.addEventListener('keydown',function(e){
+ const pin=document.getElementById('pinOverlay'),cm=document.getElementById('confirmModal');
+ const box=pin.classList.contains('show')?pin:(cm.classList.contains('show')?cm:null);
+ if(!box){if(e.key==='Escape')closeFab();return;}
+ if(e.key==='Escape'){e.preventDefault();if(box===pin)closePinModal();else closeModal();return;}
+ if(e.key==='Enter'&&box===pin&&e.target.tagName==='INPUT'){e.preventDefault();pinOk();return;}
+ if(e.key!=='Tab')return;
+ const f=box.querySelectorAll('button,input');if(!f.length)return;
+ const first=f[0],last=f[f.length-1];
+ if(!box.contains(document.activeElement)){e.preventDefault();first.focus();}
+ else if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+ else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+});
+let toastTimer=null;
+function toast(msg,cls,ms){
  const t=document.getElementById('toast');t.textContent=msg;t.className='toast show '+(cls||'');
- setTimeout(()=>t.classList.remove('show'),2500);
+ clearTimeout(toastTimer);
+ if(ms!==0)toastTimer=setTimeout(()=>t.classList.remove('show'),ms||(cls==='err'?6000:3000));
 }
 
 /* ── Relay toggle ── */
@@ -1172,13 +1354,19 @@ function saveExercise(){
  .catch(()=>toast('Communication error','err'));
 }
 function runExercise(){
+ if(!ctlLive)return;
+ const mins=parseInt(document.getElementById('exDuration').value)||0;
+ const xfer=document.getElementById('exXfer').checked;
+ askConfirm({title:'Run the exercise now?',msg:'The engine will start, run for '+mins+' minutes, then stop and return to Auto.'+(xfer?' The load will be transferred to the generator during the run.':''),ok:'Start exercise',pin:true,run:doRunExercise});
+}
+function doRunExercise(){
  fetch('/api/exercise',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'start'})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Exercise started':'Failed: '+(d.error||''),d.ok?'ok':'err');})
+ .then(r=>r.json()).then(d=>{toast(d.ok?'Exercise started':'Exercise not started: '+(d.error||'the monitor refused'),d.ok?'ok':'err');loadExercise();})
  .catch(()=>toast('Communication error','err'));
 }
 function stopExercise(){
  fetch('/api/exercise',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'stop'})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Exercise stopped':'Failed',d.ok?'ok':'err');})
+ .then(r=>r.json()).then(d=>{toast(d.ok?'Exercise stopped':(d.error||'Exercise could not be stopped'),d.ok?'ok':'err');loadExercise();})
  .catch(()=>toast('Communication error','err'));
 }
 document.getElementById('exEnabled').addEventListener('change',function(){
@@ -1301,7 +1489,9 @@ function loadEventLog(){
  }).catch(()=>{});
 }
 function clearEventLog(){
- if(!confirm('Clear all event log entries?'))return;
+ askConfirm({title:'Clear the event log?',msg:'All entries are deleted. This cannot be undone.',ok:'Clear log',danger:1,run:doClearEventLog});
+}
+function doClearEventLog(){
  fetch('/api/eventlog',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'clear'})})
  .then(r=>r.json()).then(d=>{toast(d.ok?'Event log cleared':'Clear failed',d.ok?'ok':'err');loadEventLog();})
  .catch(()=>toast('Communication error','err'));
@@ -1309,10 +1499,11 @@ function clearEventLog(){
 
 /* ── PIN Lock ── */
 var pinCode=typeof cfgPin!=='undefined'?cfgPin:'',pinEnabled=pinCode.length===4,pinVerified=false,pendingCmdAfterPin=null;
-function requirePin(cb){if(!pinEnabled||pinVerified)return false;pendingCmdAfterPin=cb;document.getElementById('pinTitle').textContent='Enter PIN';document.getElementById('pinSub').textContent='PIN required for this action';document.getElementById('pinOkBtn').textContent='Unlock';clearPinInputs();document.getElementById('pinMsg').textContent='';document.getElementById('pinOverlay').classList.add('show');setTimeout(function(){document.getElementById('pin0').focus();},100);return true;}
+function requirePin(cb){if(!pinEnabled||pinVerified)return false;pendingCmdAfterPin=cb;document.getElementById('pinTitle').textContent='Enter PIN';document.getElementById('pinSub').textContent='PIN required for this action';document.getElementById('pinOkBtn').textContent='Unlock';clearPinInputs();document.getElementById('pinMsg').textContent='';pinOpener=pinOpener||document.activeElement;document.getElementById('pinOverlay').classList.add('show');setTimeout(function(){document.getElementById('pin0').focus();},100);return true;}
 function updateLockBtn(){var b=document.getElementById('lockBtn');if(!b)return;if(!pinEnabled){b.style.display='none';return;}b.innerHTML=pinVerified?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0119 0"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>';b.title=pinVerified?'Controls unlocked (click to re-lock)':'PIN lock active';}
-function openPinModal(){if(!pinEnabled)return;if(pinVerified){pinVerified=false;updateLockBtn();toast('Controls locked','ok');return;}document.getElementById('pinTitle').textContent='Unlock';document.getElementById('pinSub').textContent='Enter PIN to unlock controls';document.getElementById('pinOkBtn').textContent='Unlock';clearPinInputs();document.getElementById('pinMsg').textContent='';document.getElementById('pinOverlay').classList.add('show');setTimeout(function(){document.getElementById('pin0').focus();},100);}
-function closePinModal(){document.getElementById('pinOverlay').classList.remove('show');}
+function openPinModal(){if(!pinEnabled)return;if(pinVerified){pinVerified=false;updateLockBtn();toast('Controls locked','ok');return;}document.getElementById('pinTitle').textContent='Unlock';document.getElementById('pinSub').textContent='Enter PIN to unlock controls';document.getElementById('pinOkBtn').textContent='Unlock';clearPinInputs();document.getElementById('pinMsg').textContent='';pinOpener=pinOpener||document.activeElement;document.getElementById('pinOverlay').classList.add('show');setTimeout(function(){document.getElementById('pin0').focus();},100);}
+var pinOpener=null;
+function closePinModal(){document.getElementById('pinOverlay').classList.remove('show');if(pinOpener&&pinOpener.focus&&document.contains(pinOpener))pinOpener.focus();pinOpener=null;}
 function clearPinInputs(){for(var i=0;i<4;i++)document.getElementById('pin'+i).value='';}
 function getPinVal(){var v='';for(var i=0;i<4;i++)v+=document.getElementById('pin'+i).value;return v;}
 function pinAdv(el,nx){el.value=el.value.replace(/[^0-9]/g,'').slice(-1);if(el.value&&nx!=null)document.getElementById('pin'+nx).focus();}
@@ -1328,12 +1519,14 @@ function toggleFab(){
  var b=document.getElementById('fabToggle');
  w.classList.toggle('open');
  b.classList.toggle('open');
+ b.setAttribute('aria-expanded',w.classList.contains('open'));
 }
 function closeFab(){
  var w=document.getElementById('fabWrap');
  var b=document.getElementById('fabToggle');
  w.classList.remove('open');
  b.classList.remove('open');
+ b.setAttribute('aria-expanded','false');
 }
 // Close FAB when tapping outside
 document.addEventListener('click',function(e){
@@ -1441,8 +1634,9 @@ function saveMaintInterval(i){const inp=document.getElementById('maintIvIn'+i);i
  const v=parseInt(inp.value);if(!v||v<1){toast('Invalid interval','err');return;}
  fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'update',index:i,interval:v})})
  .then(r=>r.json()).then(d=>{toast(d.ok?'Interval updated':'Failed',d.ok?'ok':'err');loadMaint();}).catch(()=>toast('Error','err'));}
-function resetMaint(i){fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset',index:i})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Service reset':'Failed',d.ok?'ok':'err');loadMaint();}).catch(()=>toast('Error','err'));}
+function resetMaint(i){askConfirm({title:'Reset this service interval?',msg:'Records the service as done at the current engine hours.',ok:'Reset interval',run:()=>doResetMaint(i)});}
+function doResetMaint(i){fetch('/api/maintenance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'reset',index:i})})
+ .then(r=>r.json()).then(d=>{toast(d.ok?'Service interval reset':'Not reset: '+(d.error||'the monitor refused'),d.ok?'ok':'err');loadMaint();}).catch(()=>toast('Not reset: this page cannot reach the monitor','err'));}
 
 /* ── Config Export / Import (all settings) ── */
 async function exportAllConfig(){
@@ -1513,8 +1707,9 @@ function renderFuel(d){
  const tku=document.getElementById('fuelTankUnit');if(tku)tku.textContent=vu;
  const fb=document.getElementById('fuelFillBtn');if(fb)fb.style.display=isSensor?'none':'';
 }
-function fillTank(){fetch('/api/fuel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'fill'})})
- .then(r=>r.json()).then(d=>{toast(d.ok?'Tank marked filled':'Failed',d.ok?'ok':'err');loadFuel();}).catch(()=>toast('Error','err'));}
+function fillTank(){askConfirm({title:'Mark the tank as filled?',msg:'Resets the fuel estimate to a full tank.',ok:'Mark filled',run:doFillTank});}
+function doFillTank(){fetch('/api/fuel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'fill'})})
+ .then(r=>r.json()).then(d=>{toast(d.ok?'Tank marked filled':'Not marked: '+(d.error||'the monitor refused'),d.ok?'ok':'err');loadFuel();}).catch(()=>toast('Not marked: this page cannot reach the monitor','err'));}
 
 /* ── Runtime History Chart ── */
 let rtDays=null;
@@ -3310,7 +3505,19 @@ esp_err_t SmartgenHSC941Web::handle_api_command_(httpd_req_t *req) {
   }
 
   httpd_resp_set_type(req, "application/json");
-  const char *resp = ok ? R"({"ok":true})" : R"({"ok":false,"error":"write failed"})";
+  if (ok) {
+    const char *resp = R"({"ok":true})";
+    return httpd_resp_send(req, resp, strlen(resp));
+  }
+  // Say why: a dead link and a controller that refused the write need
+  // different responses from the person at the screen.
+  char resp[128];
+  if (self->controller_->is_connected()) {
+    snprintf(resp, sizeof(resp), "{\"ok\":false,\"error\":\"the controller did not accept it\"}");
+  } else {
+    snprintf(resp, sizeof(resp), "{\"ok\":false,\"error\":\"controller offline (%s)\"}",
+             self->controller_->get_link_error_text());
+  }
   return httpd_resp_send(req, resp, strlen(resp));
 }
 
