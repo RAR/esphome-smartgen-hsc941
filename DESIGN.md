@@ -7,7 +7,7 @@ colors:
   card: "#1a1e2b"
   border: "#252a3a"
   text: "#dee2ec"
-  dim: "#6b7394"
+  dim: "#8b93b3"
   faint: "#3a4060"
   ok-green: "#22c55e"
   warn-amber: "#f59e0b"
@@ -128,7 +128,7 @@ A dark navy neutral ramp carrying three status colours and one interactive accen
 - **Seam** (`border`): 1px card and divider lines.
 - **Reading** (`text`): values and body text.
 - **Legend** (`dim`): labels, units, secondary text.
-- **Unlit** (`faint`): inactive annunciator entries and gauge range captions.
+- **Unlit** (`faint`): unlit lamps, tracks and scrollbars only. It is too dark for text; captions and inactive entries use `dim`.
 - **Gauge set** (`gauge-track`, `gauge-card`, `gauge-border`): a slightly lighter card and its ring track for the gauge row.
 
 ### Touch panel drift
@@ -197,6 +197,11 @@ Softly rounded rectangles: 10px on cards, 12px on dialogs, 8px on buttons, tiles
 ### Gauges
 - A 140px ring with a 10px rounded track; the fill colour follows the reading's state and animates over 0.8s. The value sits in the centre with its unit beneath, a label under the ring and the range below that.
 
+### Status band
+- One band at the top of Monitoring: an 18px lamp, a 1.5rem bold sentence, and one line of detail. It answers "is it running and healthy?" in words, for example "Running and carrying the load" or "Shut down: Low Oil Press".
+- Tinted green when running, amber for a warning or when the generator will not start by itself, red for a shutdown (see the Tint Rule). Standing by in Auto and no-contact stay on plain Plate, with a green or unlit lamp.
+- On phones the band also carries the offline reason and the mode, which the header drops.
+
 ### Annunciator
 - Active alarms are listed first as tinted rows in red (shutdown) or amber (warning), gently pulsing. When none are active a single green "all clear" row takes their place. The full lamp grid is collapsed by default: unlit entries are Unlit-coloured with a dark lamp; lit ones glow.
 
@@ -212,6 +217,8 @@ Softly rounded rectangles: 10px on cards, 12px on dialogs, 8px on buttons, tiles
 - **Do** show an unknown reading as `--` and say why the link is down.
 - **Do** use tabular, right-aligned numerals for anything that updates live.
 - **Do** stay within the panel's registered Montserrat sizes (14, 16, 18, 40 px), or register a new size in the component first.
+- **Do** show unknown as unknown: with no contact, readings are `--`, the alarm badge reads UNKNOWN and controls are disabled.
+- **Do** keep a visible 2px Signal Blue focus ring on every control.
 
 ### Don't:
 - **Don't** add new grey neutrals to the touch panel; move it toward the dashboard's navy ramp.

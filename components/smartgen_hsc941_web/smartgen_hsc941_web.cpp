@@ -28,7 +28,7 @@ const char SmartgenHSC941Web::DASHBOARD_HTML[] = R"rawliteral(<!DOCTYPE html>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
  --bg:#0c0e14;--surface:#141720;--card:#1a1e2b;--border:#252a3a;
- --text:#dee2ec;--dim:#6b7394;--faint:#3a4060;
+ --text:#dee2ec;--dim:#8b93b3;--faint:#3a4060;
  --red:#ef4444;--orange:#f59e0b;--green:#22c55e;--blue:#3b82f6;--cyan:#06b6d4;--purple:#a855f7;
  --red-bg:#ef444418;--orange-bg:#f59e0b18;--green-bg:#22c55e18;--blue-bg:#3b82f618;
  --gauge-track:#1e2235;--gauge-card:#1f2436;--gauge-border:#2d3350;--radius:10px;
@@ -138,7 +138,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .gauge-center{font-size:1.8rem;font-weight:700;fill:var(--text);text-anchor:middle;dominant-baseline:central}
 .gauge-unit{font-size:.75rem;fill:var(--dim);text-anchor:middle;font-weight:500}
 .gauge-label{margin-top:6px;font-size:.85rem;font-weight:600;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
-.gauge-range{font-size:.7rem;color:var(--faint);margin-top:2px}
+.gauge-range{font-size:.7rem;color:var(--dim);margin-top:2px}
 
 /* ── Data Table ── */
 .dtable{width:100%;border-collapse:collapse}
@@ -178,7 +178,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .ann-full{display:none;margin-top:8px}
 .ann-full.show{display:block}
 .ann-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:2px}
-.ann{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:4px;font-size:.68rem;font-weight:500;color:var(--faint);transition:all .3s}
+.ann{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:4px;font-size:.68rem;font-weight:500;color:var(--dim);transition:all .3s}
 .ann.active-sd{background:#ef444415;color:#fca5a5}.ann.active-w{background:#f59e0b15;color:#fcd34d}
 .ann .lamp{width:8px;height:8px;border-radius:50%;flex-shrink:0;transition:all .3s}
 .lamp.off{background:#252a3a}
@@ -194,7 +194,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .io-item{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;font-size:.74rem;font-weight:500;color:var(--dim);background:var(--surface);border:1px solid transparent;transition:all .3s}
 .io-item .io-lbl{flex:1}
 .io-item .io-state{font-size:.6rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:4px;flex-shrink:0}
-.io-item.off-state .io-state{background:#ffffff08;color:var(--faint)}
+.io-item.off-state .io-state{background:#ffffff08;color:var(--dim)}
 .io-item.on-green{color:var(--text);background:#22c55e0d;border-color:#22c55e25}
 .io-item.on-green .io-state{background:#22c55e28;color:var(--green)}
 .io-item.on-blue{color:var(--text);background:#3b82f60d;border-color:#3b82f625}
@@ -233,7 +233,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .fab-menu .ctl-note{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px 12px;max-width:220px}
 @media(prefers-reduced-motion:reduce){.sb-btn.busy,.fab-item-btn.busy{animation:none}}
 .sb-btn svg{width:18px;height:18px;pointer-events:none;flex-shrink:0}
-.sb-btn .sb-lbl{font-size:.5rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1;pointer-events:none;white-space:nowrap}
+.sb-btn .sb-lbl{font-size:.56rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em;line-height:1;pointer-events:none;white-space:nowrap}
 .sb-divider{width:32px;height:1px;background:var(--border);margin:2px 0;flex-shrink:0}
 @media(max-width:768px){.sidebar{display:none}}
 
@@ -355,7 +355,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .toggle input:checked+.slider{background:var(--green)}
 .toggle input:checked+.slider::before{transform:translateX(18px)}
 .relay-state{font-size:.6rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:2px 8px;border-radius:4px;flex-shrink:0;min-width:28px;text-align:center}
-.relay-item .relay-state{background:#ffffff08;color:var(--faint)}
+.relay-item .relay-state{background:#ffffff08;color:var(--dim)}
 .relay-item.relay-on .relay-state{background:#22c55e28;color:var(--green)}
 
 /* ── Exercise Schedule ── */
@@ -431,7 +431,7 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .cfg-tbl .cfg-name{color:var(--text);min-width:160px}
 .cfg-tbl .cfg-val{font-weight:700;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .cfg-tbl .cfg-unit{color:var(--dim);padding-left:2px;font-weight:400;font-size:.65rem}
-.cfg-tbl .cfg-reg{color:var(--faint);font-size:.6rem;text-align:right;font-variant-numeric:tabular-nums;width:50px}
+.cfg-tbl .cfg-reg{color:var(--dim);font-size:.6rem;text-align:right;font-variant-numeric:tabular-nums;width:50px}
 .cfg-raw-toggle{font-size:.68rem;color:var(--dim);cursor:pointer;padding:8px 0 2px;display:inline-block;border:none;background:none;text-decoration:underline}
 .cfg-raw-toggle:hover{color:var(--accent)}
 .cfg-raw{display:none;margin-top:6px}
@@ -443,6 +443,13 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .cfg-raw-tbl .rr-dec{text-align:right;width:50px}
 .cfg-lbl{color:var(--dim);font-size:.62rem;font-weight:400;margin-left:4px}
 
+[data-theme="light"] .ann-active.sd{color:#b91c1c}
+[data-theme="light"] .ann-active.w{color:#92400e}
+/* Browser surfaces and input modes */
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+::selection{background:var(--blue);color:#fff}
+html{scrollbar-color:var(--faint) var(--bg)}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Phone: the header row belongs to the status badges. The product name gives
    way (the logo stays), the offline reason and mode live in the status band,
    and every control gets a full-height touch area. */

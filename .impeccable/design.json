@@ -82,14 +82,14 @@
       "dim": {
         "role": "neutral",
         "displayName": "Legend",
-        "canonical": "#6b7394",
+        "canonical": "#8b93b3",
         "tonalRamp": [
           "#13151b",
           "#22252f",
           "#333747",
           "#444a5f",
           "#565c76",
-          "#6b7394",
+          "#8b93b3",
           "#a9adc1",
           "#e6e8ed"
         ]
@@ -405,7 +405,7 @@
       "refersTo": "card",
       "description": "Container for a group of readings, with an uppercase header strip.",
       "html": "<div class=\"ds-card\"><div class=\"ds-card-hd\">Engine</div><div class=\"ds-card-body\"><span class=\"ds-lbl\">Battery</span><span class=\"ds-val\">13.6<small>V</small></span></div></div>",
-      "css": ".ds-card{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:10px;color:#dee2ec;overflow:hidden;width:240px}.ds-card-hd{padding:10px 14px;border-bottom:1px solid #252a3a;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#6b7394}.ds-card-body{padding:14px;display:flex;justify-content:space-between;align-items:center}.ds-lbl{color:#6b7394;font-size:.75rem;font-weight:500}.ds-val{font-size:.85rem;font-weight:600;font-variant-numeric:tabular-nums}.ds-val small{color:#6b7394;font-size:.7rem;font-weight:400;margin-left:3px}"
+      "css": ".ds-card{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:10px;color:#dee2ec;overflow:hidden;width:240px}.ds-card-hd{padding:10px 14px;border-bottom:1px solid #252a3a;font-size:.72rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:#8b93b3}.ds-card-body{padding:14px;display:flex;justify-content:space-between;align-items:center}.ds-lbl{color:#8b93b3;font-size:.75rem;font-weight:500}.ds-val{font-size:.85rem;font-weight:600;font-variant-numeric:tabular-nums}.ds-val small{color:#8b93b3;font-size:.7rem;font-weight:400;margin-left:3px}"
     },
     {
       "name": "Status Badge",
@@ -428,7 +428,7 @@
       "kind": "nav",
       "description": "Sticky uppercase tabs; the active one is blue with an underline.",
       "html": "<div class=\"ds-nav\"><button class=\"ds-tab ds-tab-on\">Overview</button><button class=\"ds-tab\">Electrical</button><button class=\"ds-tab\">Log</button></div>",
-      "css": ".ds-nav{display:flex;background:#141720;border-bottom:1px solid #252a3a}.ds-tab{font-family:Inter,system-ui,sans-serif;padding:10px 16px;font-size:.75rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:#6b7394;cursor:pointer;background:none;border:none;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}.ds-tab:hover{color:#dee2ec}.ds-tab:focus-visible{outline:2px solid #3b82f6;outline-offset:-2px}.ds-tab-on{color:#3b82f6;border-bottom-color:#3b82f6}"
+      "css": ".ds-nav{display:flex;background:#141720;border-bottom:1px solid #252a3a}.ds-tab{font-family:Inter,system-ui,sans-serif;padding:10px 16px;font-size:.75rem;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:#8b93b3;cursor:pointer;background:none;border:none;border-bottom:2px solid transparent;transition:color .2s,border-color .2s}.ds-tab:hover{color:#dee2ec}.ds-tab:focus-visible{outline:2px solid #3b82f6;outline-offset:-2px}.ds-tab-on{color:#3b82f6;border-bottom-color:#3b82f6}"
     },
     {
       "name": "Annunciator Row",
@@ -443,7 +443,7 @@
       "refersTo": "modal",
       "description": "Confirmation shown before any command that moves machinery.",
       "html": "<div class=\"ds-modal\"><h3>Stop engine?</h3><p>The generator will shut down.</p><button class=\"ds-m ds-m-cancel\">Cancel</button> <button class=\"ds-m ds-m-danger\">Stop</button></div>",
-      "css": ".ds-modal{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:12px;padding:24px;width:300px;text-align:center;color:#dee2ec}.ds-modal h3{font-size:1rem;margin:0 0 6px}.ds-modal p{font-size:.8rem;color:#6b7394;margin:0 0 16px}.ds-m{padding:8px 24px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer;border:none}.ds-m:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}.ds-m-cancel{background:#141720;color:#dee2ec;border:1px solid #252a3a}.ds-m-cancel:hover{border-color:#3b82f6}.ds-m-danger{background:#ef4444;color:#fff}.ds-m-danger:hover{filter:brightness(1.1)}"
+      "css": ".ds-modal{font-family:Inter,system-ui,sans-serif;background:#1a1e2b;border:1px solid #252a3a;border-radius:12px;padding:24px;width:300px;text-align:center;color:#dee2ec}.ds-modal h3{font-size:1rem;margin:0 0 6px}.ds-modal p{font-size:.8rem;color:#8b93b3;margin:0 0 16px}.ds-m{padding:8px 24px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer;border:none}.ds-m:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}.ds-m-cancel{background:#141720;color:#dee2ec;border:1px solid #252a3a}.ds-m-cancel:hover{border-color:#3b82f6}.ds-m-danger{background:#ef4444;color:#fff}.ds-m-danger:hover{filter:brightness(1.1)}"
     }
   ],
   "narrative": {
