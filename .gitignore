@@ -4,3 +4,8 @@ portainer-backup*
 docs/superpowers/
 .esphome/
 secrets.yaml
+
+# EEZ Studio editor state and bridge screenshots
+eez/_shots/
+eez/*.eez-project-ui-state
+eez/src/

@@ -17,7 +17,9 @@ static const char *const TAG = "smartgen_hsc941_display";
 static const uint32_t COLOR_OK = 0x22c55e;
 static const uint32_t COLOR_WARN = 0xf59e0b;
 static const uint32_t COLOR_BAD = 0xef4444;
-static const uint32_t COLOR_MUTED = 0x6b7394;
+static const uint32_t COLOR_MUTED = 0x8b93b3;
+static const uint32_t COLOR_UNLIT = 0x3a4060;  // a lamp with nothing to report
+static const uint32_t COLOR_TEXT = 0xdee2ec;
 static const uint32_t COLOR_PANEL = 0x282b30;
 
 static const char *const NO_VALUE = "--";
@@ -72,26 +74,22 @@ static void set_hidden(lv_obj_t *obj, bool hidden) {
     lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
 }
 
+// Dims a button that cannot be used right now. It stays touchable on purpose:
+// a tap then says why it is unavailable (see command_button_cb).
 static void set_enabled(lv_obj_t *btn, bool enabled) {
-  if (lv_obj_has_state(btn, LV_STATE_DISABLED) != enabled)
-    return;  // already in the requested state
-  if (enabled) {
-    lv_obj_remove_state(btn, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
-  } else {
-    lv_obj_add_state(btn, LV_STATE_DISABLED);
-    lv_obj_set_style_opa(btn, LV_OPA_40, LV_PART_MAIN);
-  }
+  lv_opa_t opa = enabled ? LV_OPA_COVER : LV_OPA_40;
+  if (lv_obj_get_style_opa(btn, LV_PART_MAIN) != opa)
+    lv_obj_set_style_opa(btn, opa, LV_PART_MAIN);
 }
 
 // Steady highlight for the button matching the controller's current state. A
 // static outline (rather than a looping animation) lets the screen go idle.
-static void set_btn_active(lv_obj_t *btn, bool active) {
+static void set_btn_active(lv_obj_t *btn, bool active, uint32_t color) {
   int32_t width = active ? 3 : 0;
   if (lv_obj_get_style_outline_width(btn, LV_PART_MAIN) == width)
     return;
   if (active) {
-    lv_obj_set_style_outline_color(btn, lv_obj_get_style_border_color(btn, LV_PART_MAIN), LV_PART_MAIN);
+    lv_obj_set_style_outline_color(btn, lv_color_hex(color), LV_PART_MAIN);
     lv_obj_set_style_outline_pad(btn, 2, LV_PART_MAIN);
     lv_obj_set_style_outline_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
   }
@@ -146,9 +144,16 @@ static lv_obj_t *add_list_item(lv_obj_t *list, const char *text) {
 // ============================================================
 static lv_obj_t *s_toast = nullptr;
 static uint32_t s_toast_until_ms = 0;
+static bool s_toast_sticky = false;
 static const uint32_t TOAST_MS = 3500;
+static const uint32_t TOAST_LONG_MS = 7000;  // failures stay up long enough to be read
+static const uint32_t TOAST_STICKY = 0;      // stays until the next toast replaces it
 
-static void toast(const char *text, uint32_t color) {
+static const uint32_t TOAST_NEUTRAL = 0x374151;
+static const uint32_t TOAST_GOOD = 0x15803d;
+static const uint32_t TOAST_ERROR = 0xb91c1c;
+
+static void toast(const char *text, uint32_t color, uint32_t duration_ms = TOAST_MS) {
   if (s_toast == nullptr) {
     s_toast = lv_label_create(lv_layer_top());
     lv_obj_set_style_text_font(s_toast, &lv_font_montserrat_18, 0);
@@ -157,16 +162,19 @@ static void toast(const char *text, uint32_t color) {
     lv_obj_set_style_radius(s_toast, 8, 0);
     lv_obj_set_style_pad_hor(s_toast, 24, 0);
     lv_obj_set_style_pad_ver(s_toast, 12, 0);
+    lv_obj_set_style_max_width(s_toast, 900, 0);
+    lv_obj_set_style_text_align(s_toast, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -24);
   }
   lv_label_set_text(s_toast, text);
   lv_obj_set_style_bg_color(s_toast, lv_color_hex(color), 0);
   lv_obj_remove_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
-  s_toast_until_ms = millis() + TOAST_MS;
+  s_toast_sticky = duration_ms == TOAST_STICKY;
+  s_toast_until_ms = millis() + duration_ms;
 }
 
 static void toast_tick(uint32_t now) {
-  if (s_toast != nullptr && !lv_obj_has_flag(s_toast, LV_OBJ_FLAG_HIDDEN) &&
+  if (s_toast != nullptr && !s_toast_sticky && !lv_obj_has_flag(s_toast, LV_OBJ_FLAG_HIDDEN) &&
       (int32_t)(now - s_toast_until_ms) >= 0)
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
 }
@@ -174,21 +182,55 @@ static void toast_tick(uint32_t now) {
 // ============================================================
 //  Commands — every control button asks for confirmation first
 // ============================================================
+using Hub = smartgen_hsc941::SmartgenHSC941;
+
 struct CommandDef {
   uint16_t coil;
-  const char *name;     // used in toasts: "<name>: sent" / "<name>: failed"
+  const char *name;     // the action, as a verb: confirm button and toast prefix
   const char *title;
-  const char *message;
+  const char *message;  // what will happen, including what the house loses
   bool danger;          // red confirm button for actions that drop the load / stop the engine
+  bool needs_manual;    // the controller only acts on it in Manual mode
+  // Outcome: "accepted" only means the controller took the command. When
+  // `done` is set, the panel keeps watching until the machine has actually
+  // done it, or says that it has not.
+  bool (*done)(Hub *hub);
+  const char *wait;
+  const char *ok;
+  const char *late;
 };
 
+static bool engine_stopping(Hub *hub) {
+  auto *es = hub->get_engine_running_status_sensor();
+  return hub->get_engine_rpm() <= 0.0f || (has_value(es) && es->state >= 10.0f);
+}
+
 static const CommandDef COMMANDS[] = {
-    {0, "Start", "Start engine", "Crank and start the generator now?", false},
-    {1, "Stop", "Stop engine", "Stop the generator?\nThe controller will go to Stop mode.", true},
-    {3, "Auto mode", "Auto mode", "Switch the controller to Auto mode?", false},
-    {4, "Manual mode", "Manual mode", "Switch the controller to Manual mode?", false},
-    {6, "Transfer on", "Transfer to generator", "Close the generator breaker\nand put the load on the generator?", false},
-    {5, "Transfer off", "Transfer off generator", "Open the generator breaker\nand take the load off the generator?", true},
+    {0, "Start engine", "Start the engine?", "The generator will crank and run.", false, true,
+     [](Hub *h) { return h->is_engine_running(); }, "Starting: waiting for the engine to run", "Engine is running",
+     "Start was accepted, but the engine is not running yet"},
+    {1, "Stop engine", "Stop the engine?",
+     "The generator will shut down. If the house is running on it, the house loses that power.", true, false,
+     engine_stopping, "Stopping: waiting for the engine to stop", "Engine is stopping",
+     "Stop was accepted, but the engine is still running"},
+    {3, "Switch to Auto", "Switch to Auto?",
+     "The controller will start and stop the generator by itself when mains power fails and returns.", false, false,
+     [](Hub *h) { return h->is_in_auto_mode(); }, "Switching to Auto", "Now in Auto",
+     "Auto was accepted, but the controller has not changed mode"},
+    {4, "Switch to Manual", "Switch to Manual?",
+     "The generator will no longer start by itself if mains power fails.", false, false,
+     [](Hub *h) { return h->is_in_manual_mode(); }, "Switching to Manual", "Now in Manual",
+     "Manual was accepted, but the controller has not changed mode"},
+    {6, "To generator", "Transfer the load to the generator?", "The house will be supplied by the generator.", false,
+     true, [](Hub *h) { return h->is_gen_on_load(); }, "Transferring to the generator", "Load is on the generator",
+     "Transfer was accepted, but the switch has not closed"},
+    {5, "To mains", "Transfer the load to mains?",
+     "The house will be supplied by mains. If mains is down, the house loses power.", true, true,
+     [](Hub *h) { return !h->is_gen_on_load(); }, "Transferring to mains", "Load is off the generator",
+     "Transfer was accepted, but the switch has not opened"},
+    {7, "Reset faults", "Reset faults?",
+     "Clears the controller's active alarms. A fault that is still present will come back.", false, false, nullptr,
+     nullptr, "Fault reset accepted", nullptr},
 };
 
 static const CommandDef *find_command(uint16_t coil) {
@@ -207,6 +249,92 @@ static const CommandDef *s_pending = nullptr;
 static uint32_t s_modal_until_ms = 0;
 static const uint32_t MODAL_TIMEOUT_MS = 15000;  // an unanswered prompt must not wait for a stray touch
 
+// The command whose outcome is being watched. One at a time: a second command
+// is refused until this one has been reported.
+static struct {
+  const CommandDef *cmd;
+  bool accepted;
+  uint32_t until_ms;
+} s_track = {nullptr, false, 0};
+static const uint32_t TRACK_TIMEOUT_MS = 30000;
+
+// Why a command cannot be sent right now, or nullptr when it can.
+static const char *blocked_reason(const CommandDef *cmd, char *buf, size_t len) {
+  if (s_hub == nullptr || !s_hub->is_online())
+    return "No contact with the controller";
+  if (s_track.cmd != nullptr) {
+    snprintf(buf, len, "Still waiting for \"%s\" to finish", s_track.cmd->name);
+    return buf;
+  }
+  if (cmd->needs_manual && !s_hub->is_in_manual_mode()) {
+    snprintf(buf, len, "\"%s\" works only in Manual mode", cmd->name);
+    return buf;
+  }
+  return nullptr;
+}
+
+static void track_end(const char *text, bool good) {
+  s_track.cmd = nullptr;
+  toast(text, good ? TOAST_GOOD : TOAST_ERROR, good ? TOAST_MS : TOAST_LONG_MS);
+}
+
+// Called from the coil-write callback once the controller has answered.
+static void command_answered(uint16_t coil, bool ok) {
+  const CommandDef *cmd = find_command(coil);
+  char buf[112];
+  if (!ok) {
+    const char *name = cmd != nullptr ? cmd->name : "Command";
+    if (s_hub != nullptr && !s_hub->is_connected())
+      snprintf(buf, sizeof(buf), "%s failed: %s", name, s_hub->get_link_error_text());
+    else
+      snprintf(buf, sizeof(buf), "%s failed: the controller did not accept it", name);
+    if (s_track.cmd == cmd)
+      s_track.cmd = nullptr;
+    toast(buf, TOAST_ERROR, TOAST_LONG_MS);
+    return;
+  }
+  if (cmd == nullptr) {
+    snprintf(buf, sizeof(buf), "Command %u: accepted", coil);
+    toast(buf, TOAST_GOOD);
+  } else if (s_track.cmd == cmd && cmd->done != nullptr) {
+    // Sent from this panel: keep watching until the machine has done it
+    s_track.accepted = true;
+    s_track.until_ms = millis() + TRACK_TIMEOUT_MS;
+    toast(cmd->wait, TOAST_NEUTRAL, TOAST_STICKY);
+  } else {
+    if (s_track.cmd == cmd)
+      s_track.cmd = nullptr;
+    if (cmd->done == nullptr) {
+      toast(cmd->ok, TOAST_GOOD);
+    } else {
+      // Sent from the dashboard or Home Assistant, which report their own outcome
+      snprintf(buf, sizeof(buf), "%s: accepted", cmd->name);
+      toast(buf, TOAST_GOOD);
+    }
+  }
+}
+
+// Once a second: has the command we are watching taken effect?
+static void track_tick(uint32_t now, bool live) {
+  const CommandDef *cmd = s_track.cmd;
+  if (cmd == nullptr)
+    return;
+  char buf[112];
+  if (!live) {
+    snprintf(buf, sizeof(buf), "Lost contact before \"%s\" could be confirmed", cmd->name);
+    track_end(buf, false);
+  } else if (s_track.accepted && cmd->done(s_hub)) {
+    track_end(cmd->ok, true);
+  } else if ((int32_t)(now - s_track.until_ms) >= 0) {
+    if (s_track.accepted) {
+      track_end(cmd->late, false);
+    } else {
+      snprintf(buf, sizeof(buf), "%s: no answer from the controller", cmd->name);
+      track_end(buf, false);
+    }
+  }
+}
+
 static void modal_close() {
   if (s_modal != nullptr) {
     // Async: this is called from the event handler of one of the modal's own buttons
@@ -223,17 +351,26 @@ static void modal_confirm_cb(lv_event_t *e) {
   modal_close();
   if (cmd == nullptr || s_hub == nullptr)
     return;
+  // The link may have dropped, or the mode changed, while the prompt was open
+  char buf[96];
+  const char *reason = blocked_reason(cmd, buf, sizeof(buf));
+  if (reason != nullptr) {
+    toast(reason, TOAST_NEUTRAL);
+    return;
+  }
   // Queued, not blocking: the write goes out on the hub's poll task and its
   // outcome comes back through the coil-write callback (see setup()).
+  s_track.cmd = cmd;
+  s_track.accepted = false;
+  s_track.until_ms = millis() + TRACK_TIMEOUT_MS;
   s_hub->queue_coil_write(cmd->coil, true);
-  char buf[48];
-  snprintf(buf, sizeof(buf), "%s: sending...", cmd->name);
-  toast(buf, 0x374151);
+  snprintf(buf, sizeof(buf), "%s: sending", cmd->name);
+  toast(buf, TOAST_NEUTRAL, TOAST_STICKY);
 }
 
 static lv_obj_t *modal_button(lv_obj_t *parent, const char *text, uint32_t color, lv_align_t align, lv_event_cb_t cb) {
   lv_obj_t *btn = lv_button_create(parent);
-  lv_obj_set_size(btn, 200, 72);
+  lv_obj_set_size(btn, 220, 72);
   lv_obj_align(btn, align, 0, 0);
   lv_obj_set_style_bg_color(btn, lv_color_hex(color), 0);
   lv_obj_set_style_radius(btn, 10, 0);
@@ -287,7 +424,8 @@ static void show_confirm(const CommandDef *cmd) {
   lv_obj_align(msg, LV_ALIGN_TOP_MID, 0, 52);
 
   modal_button(panel, "Cancel", 0x4b5563, LV_ALIGN_BOTTOM_LEFT, modal_cancel_cb);
-  modal_button(panel, "Confirm", cmd->danger ? 0xdc2626 : 0x16a34a, LV_ALIGN_BOTTOM_RIGHT, modal_confirm_cb);
+  // The button names the action, so the choice reads without the title
+  modal_button(panel, cmd->name, cmd->danger ? 0xdc2626 : 0x16a34a, LV_ALIGN_BOTTOM_RIGHT, modal_confirm_cb);
 }
 
 static void modal_tick(uint32_t now) {
@@ -297,7 +435,16 @@ static void modal_tick(uint32_t now) {
 
 // Control buttons fire inside ui_tick() on the main loop; user data is the CommandDef
 static void command_button_cb(lv_event_t *e) {
-  show_confirm(static_cast<const CommandDef *>(lv_event_get_user_data(e)));
+  const auto *cmd = static_cast<const CommandDef *>(lv_event_get_user_data(e));
+  if (cmd == nullptr)
+    return;
+  char buf[96];
+  const char *reason = blocked_reason(cmd, buf, sizeof(buf));
+  if (reason != nullptr) {
+    toast(reason, TOAST_NEUTRAL);
+    return;
+  }
+  show_confirm(cmd);
 }
 
 // ============================================================
@@ -353,6 +500,7 @@ static const AlarmDef ALARMS[] = {
 };
 static const uint8_t COIL_COMMON_WARNING = 1;
 static const uint8_t COIL_COMMON_SHUTDOWN = 2;
+static const uint8_t COIL_ESTOP_INPUT = 48;
 
 // ============================================================
 //  Setup / loop
@@ -370,6 +518,7 @@ void SmartgenHSC941Display::setup() {
   } buttons[] = {
       {objects.start_button, 0},  {objects.stop_button, 1},    {objects.auto_button, 3},
       {objects.manual_button, 4}, {objects.xfer_on_button, 6}, {objects.xfer_off_button, 5},
+      {objects.reset_button, 7},
   };
   for (auto &b : buttons)
     lv_obj_add_event_cb(b.button, command_button_cb, LV_EVENT_CLICKED, (void *) find_command(b.coil));
@@ -377,15 +526,7 @@ void SmartgenHSC941Display::setup() {
   // Report the outcome of every command (including ones sent from the web
   // dashboard or Home Assistant) once the controller has answered.
   if (this->hub_ != nullptr) {
-    this->hub_->add_on_coil_write_callback([](uint16_t coil, bool ok) {
-      const CommandDef *cmd = find_command(coil);
-      char buf[48];
-      if (cmd != nullptr)
-        snprintf(buf, sizeof(buf), ok ? "%s: accepted" : "%s: FAILED", cmd->name);
-      else
-        snprintf(buf, sizeof(buf), ok ? "Command %u: accepted" : "Command %u: FAILED", coil);
-      toast(buf, ok ? 0x15803d : 0xb91c1c);
-    });
+    this->hub_->add_on_coil_write_callback([](uint16_t coil, bool ok) { command_answered(coil, ok); });
   }
 
   // Gauge ranges that depend on configuration
@@ -439,6 +580,7 @@ void SmartgenHSC941Display::loop() {
   // panel would keep displaying the last RPM/voltage it saw after the link to
   // the controller drops.
   this->live_ = this->hub_ != nullptr && this->hub_->is_online();
+  track_tick(now, this->live_);
 
   this->update_gauges_();
   this->update_engine_data_();
@@ -557,7 +699,7 @@ void SmartgenHSC941Display::update_gauges_() {
     lv_arc_set_range(objects.fuel_guage, 0, fuel_range);
     this->prev_fuel_range_ = fuel_range;
   }
-  set_text(objects.obj9, unit);  // unit caption under the fuel value
+  set_text(objects.fuel_unit_label, unit);  // unit caption under the fuel value
 
   if (has_value(fuel_src)) {
     float pct = fuel_src->state;
@@ -655,14 +797,17 @@ void SmartgenHSC941Display::update_engine_data_() {
   set_text(objects.auto_state_label, mode_auto ? "Auto" : mode_manual ? "Manual" : mode_stop ? "Stop" : NO_VALUE);
 
   // Highlight the button for the controller's current mode
-  set_btn_active(objects.stop_button, mode_stop);
-  set_btn_active(objects.auto_button, mode_auto);
-  set_btn_active(objects.manual_button, mode_manual);
+  // Highlight colour follows the lamp rule: green only for the mode that
+  // will start the generator by itself, amber for the two that will not.
+  set_btn_active(objects.stop_button, mode_stop, COLOR_WARN);
+  set_btn_active(objects.auto_button, mode_auto, COLOR_OK);
+  set_btn_active(objects.manual_button, mode_manual, COLOR_WARN);
 
   // No commands can be sent while the controller is unreachable
   set_enabled(objects.stop_button, this->live_);
   set_enabled(objects.auto_button, this->live_);
   set_enabled(objects.manual_button, this->live_);
+  set_enabled(objects.reset_button, this->live_);
 
   // Start and the transfer switch only respond in manual mode
   set_enabled(objects.start_button, mode_manual);
@@ -670,8 +815,8 @@ void SmartgenHSC941Display::update_engine_data_() {
   set_enabled(objects.xfer_off_button, mode_manual);
 
   const bool on_load = this->live_ && this->hub_->is_gen_on_load();
-  set_btn_active(objects.xfer_on_button, on_load);
-  set_btn_active(objects.xfer_off_button, this->live_ && !on_load);
+  set_btn_active(objects.xfer_on_button, on_load, COLOR_OK);
+  set_btn_active(objects.xfer_off_button, this->live_ && !on_load, COLOR_TEXT);
 }
 
 // ============================================================
@@ -684,11 +829,13 @@ void SmartgenHSC941Display::update_power_tab_() {
   const bool single = this->is_single_phase_();
 
   auto show_amp_kw = [this](lv_obj_t *label, sensor::Sensor *amps, sensor::Sensor *kw) {
-    if (!this->live_) {
-      set_text(label, NO_VALUE);
-      return;
-    }
-    set_textf(label, "%.1fA | %.1fkW", has_value(amps) ? amps->state : 0.0f, has_value(kw) ? kw->state : 0.0f);
+    // A missing reading is shown as missing, never as zero
+    char a[16] = "--", k[16] = "--";
+    if (this->live_ && has_value(amps))
+      snprintf(a, sizeof(a), "%.1f", amps->state);
+    if (this->live_ && has_value(kw))
+      snprintf(k, sizeof(k), "%.1f", kw->state);
+    set_textf(label, "%s A | %s kW", a, k);
   };
 
   // Split phase: L1 + L2 and the L1-L2 voltage. Three phase: everything.
@@ -830,8 +977,9 @@ void SmartgenHSC941Display::update_status_bar_() {
   set_border_color(objects.header_status_panel_1, lv_color_hex(link_color));
 
   // Mode / alarm badge
-  char status_text[24] = "Offline";
-  uint32_t status_color = COLOR_BAD;
+  // Unknown while offline: the link badge beside it carries the red and the reason
+  char status_text[24] = "--";
+  uint32_t status_color = COLOR_MUTED;
   bool shutdown = false;
 
   if (this->live_) {
@@ -839,6 +987,7 @@ void SmartgenHSC941Display::update_status_bar_() {
     bool warning = this->hub_->get_coil(COIL_COMMON_WARNING);
     if (shutdown) {
       snprintf(status_text, sizeof(status_text), LV_SYMBOL_WARNING " ALARM");
+      status_color = COLOR_BAD;
     } else {
       const char *mode = NO_VALUE;
       if (this->hub_->is_in_auto_mode()) {
@@ -848,8 +997,9 @@ void SmartgenHSC941Display::update_status_bar_() {
         mode = "Manual";
         status_color = COLOR_WARN;
       } else if (this->hub_->is_in_stop_mode()) {
+        // Amber, not red: nothing is wrong, but it will not start by itself
         mode = "Stop";
-        status_color = COLOR_BAD;
+        status_color = COLOR_WARN;
       } else {
         status_color = COLOR_MUTED;
       }
@@ -869,6 +1019,8 @@ void SmartgenHSC941Display::update_status_bar_() {
   set_border_color(objects.header_status_panel, lv_color_hex(status_color));
   set_alarm_pulse(objects.header_status_panel, shutdown);
 
+  this->update_status_sentence_();
+
   // Time
   auto now = ::time(nullptr);
   auto *tm = ::localtime(&now);
@@ -881,6 +1033,105 @@ void SmartgenHSC941Display::update_status_bar_() {
       set_textf(objects.header_time_label, "%d:%02d %s", hour, tm->tm_min, tm->tm_hour >= 12 ? "PM" : "AM");
     }
   }
+}
+
+// ============================================================
+//  Status sentence — the one-glance answer in the header
+//  Same wording as the web dashboard's status band, kept short enough for
+//  one line at 28 px; the alarm list below names every active alarm.
+// ============================================================
+// "Generator over-frequency shutdown" -> "over-frequency"
+static void short_alarm_name(const char *text, char *out, size_t len) {
+  std::string name = text;
+  for (const char *cut : {"Generator ", " shutdown", " warning", " (input)", " input", " active"}) {
+    auto pos = name.find(cut);
+    if (pos != std::string::npos)
+      name.erase(pos, strlen(cut));
+  }
+  snprintf(out, len, "%s", name.c_str());
+}
+
+static bool fits_one_line(lv_obj_t *label, const char *text) {
+  const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+  int32_t space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+  lv_point_t size;
+  lv_text_get_size(&size, text, font, space, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  return size.x <= lv_obj_get_content_width(label);
+}
+
+void SmartgenHSC941Display::update_status_sentence_() {
+  char text[64];
+  uint32_t lamp = COLOR_UNLIT;
+
+  if (!this->live_) {
+    snprintf(text, sizeof(text), "%s",
+             this->hub_->is_connected() ? "Connecting to the controller" : "No contact with the controller");
+  } else {
+    const AlarmDef *first_shutdown = nullptr;
+    bool warning = this->hub_->get_coil(COIL_COMMON_WARNING);
+    for (const auto &alarm : ALARMS) {
+      if (!this->hub_->get_coil(alarm.coil))
+        continue;
+      if (!alarm.shutdown)
+        warning = true;
+      else if (first_shutdown == nullptr)
+        first_shutdown = &alarm;
+    }
+    const bool shutdown =
+        first_shutdown != nullptr || this->hub_->is_any_shutdown() || this->hub_->get_coil(COIL_COMMON_SHUTDOWN);
+
+    // Engine phase from the controller's state machine, or from speed without it
+    enum { OFF, STARTING, RUNNING, STOPPING } phase;
+    auto *es = this->hub_->get_engine_running_status_sensor();
+    if (has_value(es)) {
+      int state = (int) es->state;
+      phase = state <= 0 ? OFF : state <= 4 ? STARTING : state <= 9 ? RUNNING : STOPPING;
+    } else {
+      phase = this->hub_->is_engine_running() ? RUNNING : OFF;
+    }
+
+    if (this->hub_->is_emergency_stop() || this->hub_->get_coil(COIL_ESTOP_INPUT)) {
+      snprintf(text, sizeof(text), "Emergency stop is active");
+      lamp = COLOR_BAD;
+    } else if (shutdown) {
+      if (first_shutdown != nullptr) {
+        char name[40];
+        short_alarm_name(first_shutdown->text, name, sizeof(name));
+        snprintf(text, sizeof(text), "Shut down: %s", name);
+        // The header has one line. The red lamp already says it is a
+        // shutdown, so a long name goes without the prefix.
+        if (!fits_one_line(objects.status_label, text))
+          snprintf(text, sizeof(text), "%s", name);
+      } else {
+        snprintf(text, sizeof(text), "Shut down by a fault");
+      }
+      lamp = COLOR_BAD;
+    } else if (phase != OFF) {
+      const char *what = phase == STARTING  ? "Starting"
+                         : phase == STOPPING ? "Stopping"
+                         : warning           ? "Running"
+                         : this->hub_->is_gen_on_load() ? "Running and carrying the load"
+                                                        : "Running, not carrying the load";
+      snprintf(text, sizeof(text), warning ? "%s, with a warning" : "%s", what);
+      lamp = warning ? COLOR_WARN : COLOR_OK;
+    } else if (this->hub_->is_in_auto_mode()) {
+      // The only resting state that is fully healthy: it will start by itself
+      snprintf(text, sizeof(text), "%s", warning ? "Standing by, with a warning" : "Standing by in Auto");
+      lamp = warning ? COLOR_WARN : COLOR_OK;
+    } else {
+      const bool manual = this->hub_->is_in_manual_mode();
+      const bool stop = this->hub_->is_in_stop_mode();
+      if (warning)
+        snprintf(text, sizeof(text), "%s, with a warning", manual ? "In Manual" : stop ? "Stop mode" : "Stopped");
+      else
+        snprintf(text, sizeof(text), "%s", manual ? "Stopped, in Manual" : stop ? "Stopped, in Stop mode" : "Stopped");
+      lamp = COLOR_WARN;
+    }
+  }
+
+  set_text(objects.status_label, text);
+  if (!lv_color_eq(lv_obj_get_style_bg_color(objects.status_lamp, LV_PART_MAIN), lv_color_hex(lamp)))
+    lv_obj_set_style_bg_color(objects.status_lamp, lv_color_hex(lamp), LV_PART_MAIN);
 }
 
 // ============================================================
@@ -946,7 +1197,7 @@ void SmartgenHSC941Display::update_event_log_() {
 
   if (log.empty()) {
     lv_obj_t *item = add_list_item(objects.event_log_list, "No events");
-    lv_obj_set_style_text_color(item, lv_color_hex(0x6b7394), 0);
+    lv_obj_set_style_text_color(item, lv_color_hex(COLOR_MUTED), 0);
   }
 #endif  // USE_SMARTGEN_HSC941_WEB
 }

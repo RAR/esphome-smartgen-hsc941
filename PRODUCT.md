@@ -40,7 +40,7 @@ Runs entirely on the owner's own hardware and network: an ESP32 talks Modbus to 
 - Web dashboard extras: event log, exercise scheduler, fuel tracking, maintenance reminders, relay thermostats, PIN lock for commands.
 - Installations differ: three-phase or single/split-phase, 50 or 60 Hz, different fuels and tank sizes, metric or US units, 12 or 24 hour clock. These are configuration, not assumptions.
 - The dashboard's HTML, CSS and JavaScript are embedded as string literals in firmware. There are no external assets, and page weight counts against flash and RAM.
-- The panel is a fixed 1024x600 touch screen using Montserrat at 14, 16, 18 and 40 px; other sizes must be registered in the component before use. Layout changes go through the EEZ Studio project rather than hand edits to the generated files.
+- The panel is a fixed 1024x600 touch screen using Montserrat at 14, 16, 18, 28 and 40 px; other sizes must be registered in the component before use. Layout changes go through the EEZ Studio project in `eez/` rather than hand edits to the generated files.
 - Terminology follows the controller: warning (engine keeps running), shutdown (engine stopped by a fault), auto / manual / stop modes, gen switch.
 
 ## Evidence on Hand

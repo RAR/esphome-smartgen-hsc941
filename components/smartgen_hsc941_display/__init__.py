@@ -94,7 +94,7 @@ def _register_lvgl_requirements(config):
     # lv_conf.h — final validation is the hook that satisfies both.
     add_lv_use("TABVIEW", "ARC", "BUTTON", "LABEL", "LINE", "BAR", "FLEX", "GRID")
     get_lv_fonts_used().update(
-        {"montserrat_14", "montserrat_16", "montserrat_18", "montserrat_40"}
+        {"montserrat_14", "montserrat_16", "montserrat_18", "montserrat_28", "montserrat_40"}
     )
     return config
 

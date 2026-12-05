@@ -72,6 +72,7 @@ class SmartgenHSC941Display : public Component {
   void update_power_tab_();
   void update_alarms_();
   void update_status_bar_();
+  void update_status_sentence_();
   void update_event_log_();
 
   // Shows a sensor value on a label, or "--" when offline / no reading
