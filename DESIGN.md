@@ -103,7 +103,7 @@ Two surfaces share the system. The web dashboard is the reference: when the two 
 - Dark, low-glare surfaces in a blue-tinted navy.
 - Status colour is information, never decoration.
 - Dense cards of labelled readings with right-aligned, tabular numerals.
-- Round gauges for the four headline readings.
+- Round gauges for the four headline readings on the dashboard; large numerals with bars on the panel.
 - Small uppercase labels with wide tracking; large bold numerals.
 
 ## Colors
@@ -131,8 +131,8 @@ A dark navy neutral ramp carrying three status colours and one interactive accen
 - **Unlit** (`faint`): unlit lamps, tracks and scrollbars only. It is too dark for text; captions and inactive entries use `dim`.
 - **Gauge set** (`gauge-track`, `gauge-card`, `gauge-border`): a slightly lighter card and its ring track for the gauge row.
 
-### Touch panel drift
-The panel uses **Charcoal** (`panel-bg`), **Slate** (`panel-surface`) and a mid-grey label (`panel-label`) where the dashboard uses Night, Plate and Legend. Its status green, amber and red already match. New panel work should move toward the dashboard neutrals, not extend the greys.
+### Touch panel
+The panel uses the dashboard's neutrals: Deck for the tab area, Plate for cards and buttons, Seam for hairlines, Reading and Legend for text. Its Overview page has no round gauges: four large readings (voltage, frequency, load, fuel) sit in one card, with a bar under load and fuel. Readings are plain rows divided by a Seam hairline, never a box per row. The three `panel-*` greys are the old palette, kept in the record only so old screenshots can be read; the header badges and the Power page's phase colours have not been moved yet.
 
 ### Named Rules
 **The Lamp Rule.** Green, amber and red mean a state. They are never used for decoration, grouping or emphasis.

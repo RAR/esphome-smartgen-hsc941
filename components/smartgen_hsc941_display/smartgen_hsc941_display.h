@@ -82,10 +82,6 @@ class SmartgenHSC941Display : public Component {
   bool live_{false};
 
   // Colours the widgets had when the UI was built, restored for "normal"
-  lv_color_t arc_normal_voltage_{};
-  lv_color_t arc_normal_hz_{};
-  lv_color_t arc_normal_load_{};
-  lv_color_t arc_normal_fuel_{};
   lv_color_t text_normal_water_{};
   lv_color_t text_normal_oil_{};
   lv_color_t text_normal_battery_{};
@@ -96,7 +92,6 @@ class SmartgenHSC941Display : public Component {
   bool alarms_drawn_{false};
   bool prev_alarm_live_{false};
   uint8_t prev_alarm_coils_[smartgen_hsc941::SmartgenHSC941::COIL_SNAPSHOT_SIZE]{};
-  int prev_fuel_range_{-1};
   bool event_log_drawn_{false};
   uint32_t prev_event_generation_{0};
 };

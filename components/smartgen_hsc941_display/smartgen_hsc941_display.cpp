@@ -1,6 +1,7 @@
 #include "smartgen_hsc941_display.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -20,7 +21,8 @@ static const uint32_t COLOR_BAD = 0xef4444;
 static const uint32_t COLOR_MUTED = 0x8b93b3;
 static const uint32_t COLOR_UNLIT = 0x3a4060;  // a lamp with nothing to report
 static const uint32_t COLOR_TEXT = 0xdee2ec;
-static const uint32_t COLOR_PANEL = 0x282b30;
+static const uint32_t COLOR_PANEL = 0x1a1e2b;
+static const uint32_t COLOR_BAR = 0x3b82f6;
 
 static const char *const NO_VALUE = "--";
 
@@ -60,9 +62,17 @@ static void set_border_color(lv_obj_t *obj, lv_color_t color) {
     lv_obj_set_style_border_color(obj, color, LV_PART_MAIN);
 }
 
-static void set_arc_color(lv_obj_t *arc, lv_color_t color) {
-  if (!lv_color_eq(lv_obj_get_style_arc_color(arc, LV_PART_INDICATOR), color))
-    lv_obj_set_style_arc_color(arc, color, LV_PART_INDICATOR);
+static void set_bg_color(lv_obj_t *obj, lv_color_t color) {
+  if (!lv_color_eq(lv_obj_get_style_bg_color(obj, LV_PART_MAIN), color))
+    lv_obj_set_style_bg_color(obj, color, LV_PART_MAIN);
+}
+
+// The bars are a track panel with a fill panel inside; the fill's width is
+// the reading as a percentage of the track.
+static void set_bar(lv_obj_t *fill, float percent) {
+  int32_t width = lv_pct((int32_t) lroundf(std::min(100.0f, std::max(0.0f, percent))));
+  if (lv_obj_get_style_width(fill, LV_PART_MAIN) != width)
+    lv_obj_set_width(fill, width);
 }
 
 static void set_hidden(lv_obj_t *obj, bool hidden) {
@@ -511,6 +521,11 @@ void SmartgenHSC941Display::setup() {
 
   ui_init();
 
+  // Tab names at reading size; the bar's height is set in the EEZ project
+  lv_obj_t *tab_bar = lv_tabview_get_tab_bar(objects.tabs);
+  lv_obj_set_style_text_font(tab_bar, &lv_font_montserrat_18, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(tab_bar, lv_color_hex(COLOR_PANEL), LV_PART_MAIN);
+
   // Wire the control buttons — each opens a confirmation prompt
   struct {
     lv_obj_t *button;
@@ -529,15 +544,7 @@ void SmartgenHSC941Display::setup() {
     this->hub_->add_on_coil_write_callback([](uint16_t coil, bool ok) { command_answered(coil, ok); });
   }
 
-  // Gauge ranges that depend on configuration
-  lv_arc_set_range(objects.voltage_guage, this->voltage_min_, this->voltage_max_);
-  lv_arc_set_range(objects.hz_guage, this->nominal_frequency_ - 15, this->nominal_frequency_ + 5);
-
   // Remember the designed colours so "back to normal" restores them
-  this->arc_normal_voltage_ = lv_obj_get_style_arc_color(objects.voltage_guage, LV_PART_INDICATOR);
-  this->arc_normal_hz_ = lv_obj_get_style_arc_color(objects.hz_guage, LV_PART_INDICATOR);
-  this->arc_normal_load_ = lv_obj_get_style_arc_color(objects.load_guage, LV_PART_INDICATOR);
-  this->arc_normal_fuel_ = lv_obj_get_style_arc_color(objects.fuel_guage, LV_PART_INDICATOR);
   this->text_normal_water_ = lv_obj_get_style_text_color(objects.water_temp_label, LV_PART_MAIN);
   this->text_normal_oil_ = lv_obj_get_style_text_color(objects.oil_pressure_label, LV_PART_MAIN);
   this->text_normal_battery_ = lv_obj_get_style_text_color(objects.battery_voltage_label, LV_PART_MAIN);
@@ -551,7 +558,7 @@ void SmartgenHSC941Display::dump_config() {
                 this->pressure_unit_ == PRESSURE_PSI ? "psi" : this->pressure_unit_ == PRESSURE_BAR ? "bar" : "kPa",
                 this->clock_24h_ ? "24h" : "12h");
   ESP_LOGCONFIG(TAG, "  Phases: %s", this->is_single_phase_() ? "single/split" : "three");
-  ESP_LOGCONFIG(TAG, "  Voltage gauge: %d-%d V", this->voltage_min_, this->voltage_max_);
+  ESP_LOGCONFIG(TAG, "  Voltage range: %d-%d V", this->voltage_min_, this->voltage_max_);
   ESP_LOGCONFIG(TAG, "  Nominal frequency: %d Hz", this->nominal_frequency_);
 }
 
@@ -610,75 +617,96 @@ void SmartgenHSC941Display::update_gauges_() {
   // Out-of-range colouring only means something while the engine is running;
   // a stopped generator reading 0 V / 0 Hz is not a fault.
   const bool running = this->live_ && this->hub_->is_engine_running();
+  const lv_color_t text = lv_color_hex(COLOR_TEXT);
+  const lv_color_t bar = lv_color_hex(COLOR_BAR);
 
   // ---- Voltage ----
-  // The gauge shows the voltage its range was drawn for: L1-L2 on a
-  // single/split-phase set (e.g. 240 V), phase A to neutral otherwise.
+  // The headline is the voltage the installation is named for: L1-L2 on a
+  // single/split-phase set (e.g. 240 V), phase A to neutral otherwise. The
+  // line under it gives each leg.
+  const bool single = this->is_single_phase_();
   bool line_to_line = this->voltage_source_ == VOLTAGE_SOURCE_LINE_TO_LINE ||
-                      (this->voltage_source_ == VOLTAGE_SOURCE_AUTO && this->is_single_phase_());
+                      (this->voltage_source_ == VOLTAGE_SOURCE_AUTO && single);
   sensor::Sensor *vs = line_to_line ? this->hub_->get_gen_voltage_ab_sensor() : nullptr;
   if (vs == nullptr)
     vs = this->hub_->get_gen_voltage_a_sensor();
+  int v_level = 0;
   if (this->live_ && has_value(vs)) {
-    lv_arc_set_value(objects.voltage_guage, (int) lroundf(vs->state));
-    set_textf(objects.voltage_guage_label, "%.1f", vs->state);
-    int level = 0;
+    set_textf(objects.voltage_value, "%.0f", vs->state);
     if (running) {
       float nominal = (this->voltage_min_ + this->voltage_max_) / 2.0f;
       float deviation = fabsf(vs->state - nominal) / nominal;
-      level = deviation > 0.10f ? 2 : deviation > 0.05f ? 1 : 0;
+      v_level = deviation > 0.10f ? 2 : deviation > 0.05f ? 1 : 0;
     }
-    set_arc_color(objects.voltage_guage, level_color(level, this->arc_normal_voltage_));
   } else {
-    lv_arc_set_value(objects.voltage_guage, this->voltage_min_);
-    set_text(objects.voltage_guage_label, NO_VALUE);
-    set_arc_color(objects.voltage_guage, this->arc_normal_voltage_);
+    set_text(objects.voltage_value, NO_VALUE);
+  }
+  set_text_color(objects.voltage_value, level_color(v_level, text));
+  {
+    sensor::Sensor *legs[] = {this->hub_->get_gen_voltage_a_sensor(), this->hub_->get_gen_voltage_b_sensor(),
+                              this->hub_->get_gen_voltage_c_sensor()};
+    const int count = single ? 2 : 3;
+    char note[48] = "";
+    size_t used = 0;
+    for (int i = 0; i < count && this->live_; i++) {
+      if (!has_value(legs[i])) {
+        note[0] = '\0';
+        break;
+      }
+      used += snprintf(note + used, sizeof(note) - used, "%sL%d %.0f V", i ? ", " : "", i + 1, legs[i]->state);
+      if (used >= sizeof(note))
+        break;
+    }
+    set_text(objects.voltage_note, note);
   }
 
-  // ---- Frequency ----
+  // ---- Frequency, with engine speed under it ----
   auto *fs = this->hub_->get_gen_frequency_sensor();
+  int f_level = 0;
   if (this->live_ && has_value(fs)) {
-    lv_arc_set_value(objects.hz_guage, (int) lroundf(fs->state));
-    set_textf(objects.hz_guage_label, "%.1f", fs->state);
-    int level = 0;
+    set_textf(objects.frequency_value, "%.1f", fs->state);
     if (running) {
       float deviation = fabsf(fs->state - (float) this->nominal_frequency_);
-      level = deviation > 3.0f ? 2 : deviation > 1.0f ? 1 : 0;
+      f_level = deviation > 3.0f ? 2 : deviation > 1.0f ? 1 : 0;
     }
-    set_arc_color(objects.hz_guage, level_color(level, this->arc_normal_hz_));
   } else {
-    lv_arc_set_value(objects.hz_guage, this->nominal_frequency_ - 15);
-    set_text(objects.hz_guage_label, NO_VALUE);
-    set_arc_color(objects.hz_guage, this->arc_normal_hz_);
+    set_text(objects.frequency_value, NO_VALUE);
   }
+  set_text_color(objects.frequency_value, level_color(f_level, text));
 
-  // ---- Engine speed ----
   auto *rs = this->hub_->get_engine_speed_sensor();
   if (this->live_ && has_value(rs)) {
-    lv_arc_set_value(objects.rpm_guage, (int) rs->state);
-    set_textf(objects.rpm_guage_label, "%.0f", rs->state);
+    set_textf(objects.frequency_note, "%.0f RPM", rs->state);
+    set_textf(objects.speed_label, "%.0f RPM", rs->state);
   } else {
-    lv_arc_set_value(objects.rpm_guage, 0);
-    set_text(objects.rpm_guage_label, NO_VALUE);
+    set_text(objects.frequency_note, "");
+    set_text(objects.speed_label, NO_VALUE);
   }
 
-  // ---- Load ----
+  // ---- Load, with active power under it ----
   auto *ls = this->hub_->get_output_load_percent_sensor();
+  int l_level = 0;
   if (this->live_ && has_value(ls)) {
-    lv_arc_set_value(objects.load_guage, (int) ls->state);
-    set_textf(objects.load_guage_label, "%.0f", ls->state);
-    int level = ls->state > 100.0f ? 2 : ls->state >= 85.0f ? 1 : 0;
-    set_arc_color(objects.load_guage, level_color(level, this->arc_normal_load_));
+    set_textf(objects.load_value, "%.0f", ls->state);
+    set_bar(objects.load_bar_fill, ls->state);
+    l_level = ls->state > 100.0f ? 2 : ls->state >= 85.0f ? 1 : 0;
   } else {
-    lv_arc_set_value(objects.load_guage, 0);
-    set_text(objects.load_guage_label, NO_VALUE);
-    set_arc_color(objects.load_guage, this->arc_normal_load_);
+    set_text(objects.load_value, NO_VALUE);
+    set_bar(objects.load_bar_fill, 0);
   }
+  set_text_color(objects.load_value, level_color(l_level, text));
+  set_bg_color(objects.load_bar_fill, level_color(l_level, bar));
+  auto *kw = this->hub_->get_total_active_power_sensor();
+  if (this->live_ && has_value(kw))
+    set_textf(objects.load_note, "%.1f kW", kw->state);
+  else
+    set_text(objects.load_note, "");
 
   // ---- Fuel ----
   // The level sensor reports percent. With a tank size (from the web
-  // component) the gauge shows the remaining quantity in the tank's unit;
-  // without one it shows the percentage. Independent of the Modbus link.
+  // component) the headline is the quantity left in the tank's unit and the
+  // line under it the percentage; without one the headline is the percentage.
+  // Independent of the Modbus link.
   sensor::Sensor *fuel_src = this->fuel_sensor_;
   float tank_size = 0;
   float burn_rate = 0;
@@ -690,24 +718,22 @@ void SmartgenHSC941Display::update_gauges_() {
     tank_size = this->web_->get_tank_size();
     burn_rate = this->web_->get_effective_burn_rate();
     if (tank_size > 0)
-      unit = this->web_->get_fuel_unit() == "gph" ? "Gallons" : "Liters";
+      unit = this->web_->get_fuel_unit() == "gph" ? "gal" : "L";
   }
 #endif
+  set_text(objects.fuel_unit_label, unit);
 
-  int fuel_range = tank_size > 0 ? (int) ceilf(tank_size) : 100;
-  if (fuel_range != this->prev_fuel_range_) {
-    lv_arc_set_range(objects.fuel_guage, 0, fuel_range);
-    this->prev_fuel_range_ = fuel_range;
-  }
-  set_text(objects.fuel_unit_label, unit);  // unit caption under the fuel value
-
+  int fuel_level = 0;
   if (has_value(fuel_src)) {
     float pct = fuel_src->state;
     float remaining = tank_size > 0 ? pct * tank_size / 100.0f : pct;
-    lv_arc_set_value(objects.fuel_guage, (int) remaining);
-    set_textf(objects.fuel_guage_label, "%.0f", remaining);
-    int level = pct < 10.0f ? 2 : pct < 25.0f ? 1 : 0;
-    set_arc_color(objects.fuel_guage, level_color(level, this->arc_normal_fuel_));
+    set_textf(objects.fuel_value, "%.0f", remaining);
+    set_bar(objects.fuel_bar_fill, pct);
+    if (tank_size > 0)
+      set_textf(objects.fuel_note, "%.0f%% of the tank", pct);
+    else
+      set_text(objects.fuel_note, "");
+    fuel_level = pct < 10.0f ? 2 : pct < 25.0f ? 1 : 0;
 
     if (tank_size > 0 && burn_rate > 0 && remaining > 0) {
       float hours = remaining / burn_rate;
@@ -720,11 +746,13 @@ void SmartgenHSC941Display::update_gauges_() {
       set_text(objects.estimated_runtime_label, NO_VALUE);
     }
   } else {
-    lv_arc_set_value(objects.fuel_guage, 0);
-    set_text(objects.fuel_guage_label, NO_VALUE);
-    set_arc_color(objects.fuel_guage, this->arc_normal_fuel_);
+    set_text(objects.fuel_value, NO_VALUE);
+    set_bar(objects.fuel_bar_fill, 0);
+    set_text(objects.fuel_note, "");
     set_text(objects.estimated_runtime_label, NO_VALUE);
   }
+  set_text_color(objects.fuel_value, level_color(fuel_level, text));
+  set_bg_color(objects.fuel_bar_fill, level_color(fuel_level, bar));
 }
 
 // ============================================================
@@ -794,8 +822,6 @@ void SmartgenHSC941Display::update_engine_data_() {
   const bool mode_auto = this->live_ && this->hub_->is_in_auto_mode();
   const bool mode_manual = this->live_ && this->hub_->is_in_manual_mode();
   const bool mode_stop = this->live_ && this->hub_->is_in_stop_mode();
-  set_text(objects.auto_state_label, mode_auto ? "Auto" : mode_manual ? "Manual" : mode_stop ? "Stop" : NO_VALUE);
-
   // Highlight the button for the controller's current mode
   // Highlight colour follows the lamp rule: green only for the mode that
   // will start the generator by itself, amber for the two that will not.
