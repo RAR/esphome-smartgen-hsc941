@@ -142,7 +142,7 @@ The panel uses the dashboard's neutrals: Deck for the tab area, Plate for cards 
 ## Typography
 
 **Web font:** Inter, falling back to the system UI font. No font file is shipped, so most devices render the fallback.
-**Panel font:** Montserrat, bitmap sizes 14, 16, 18, 28 and 40 px. 28 px is the header status sentence only.
+**Panel font:** Montserrat, bitmap sizes 14, 16, 18, 24 and 40 px. 24 px is the header status sentence only.
 
 **Character:** A single sans-serif in two weights of voice: small, uppercase, widely tracked labels, and large bold numerals.
 
@@ -159,7 +159,7 @@ The panel uses the dashboard's neutrals: Deck for the tab area, Plate for cards 
 
 **Web.** A sticky header and tab bar over a centred column (max 1400px, 16–20px padding). A 76px fixed sidebar holds the controls from 769px up; below that they move to a floating action button. Content is rows of cards on a 12px gap: four gauges across, then two- and three-column rows. Gauges drop to two across at 1024px; two-column rows stack at 600px. The root size steps from 16px to 15px at 768px, and the header and badges shrink again at 600px and 380px.
 
-**Panel.** A fixed 1024x600 screen. The header strip leads with a status lamp and a one-line status sentence at 28px (the same wording as the dashboard's status band, shortened to fit), then the clock and the link and mode badges. Tabbed content sits beneath, and a row of control buttons along the bottom.
+**Panel.** A fixed 1024x600 screen. The header strip leads with a status lamp and a one-line status sentence at 24px (the same wording as the dashboard's status band, shortened to fit), then the clock and the link and mode badges. Tabbed content sits beneath, and a row of control buttons along the bottom.
 
 ## Elevation & Depth
 
@@ -216,7 +216,7 @@ Softly rounded rectangles: 10px on cards, 12px on dialogs, 8px on buttons, tiles
 - **Do** keep status colour for status: green, amber and red each mean one thing everywhere.
 - **Do** show an unknown reading as `--` and say why the link is down.
 - **Do** use tabular, right-aligned numerals for anything that updates live.
-- **Do** stay within the panel's registered Montserrat sizes (14, 16, 18, 28, 40 px), or register a new size in the component first.
+- **Do** stay within the panel's registered Montserrat sizes (14, 16, 18, 24, 40 px), or register a new size in the component first.
 - **Do** show unknown as unknown: with no contact, readings are `--`, the alarm badge reads UNKNOWN and controls are disabled.
 - **Do** keep a visible 2px Signal Blue focus ring on every control.
 

@@ -201,13 +201,13 @@ smartgen_hsc941_display:
 |-----------|---------|-------------|
 | `smartgen_hsc941_id` | — | **Required.** The hub to display |
 | `smartgen_hsc941_web_id` | — | Web component, for the event log tab and fuel settings |
-| `fuel_level_id` | web component's | Fuel level sensor in percent. With a tank size from the web component the gauge shows the remaining quantity; otherwise it shows percent |
+| `fuel_level_id` | web component's | Fuel level sensor in percent. With a tank size from the web component the Fuel reading shows the remaining quantity; otherwise it shows percent |
 | `temperature_unit` | `C` | `C` or `F` |
 | `pressure_unit` | `kpa` | `kpa`, `psi` or `bar` |
 | `time_format` | `12` | `12` or `24` hour clock |
 | `single_phase` | web component's, else `true` | Single/split-phase set: hides the L3 and L2–L3/L1–L3 panels |
-| `voltage_gauge_source` | `auto` | `auto` (L1–L2 when single/split-phase, phase A otherwise), `line_to_neutral` or `line_to_line` |
-| `voltage_gauge_min` / `voltage_gauge_max` | `200` / `280` | Voltage gauge range. The midpoint is treated as nominal |
+| `voltage_gauge_source` | `auto` | Which voltage the large Voltage reading shows: `auto` (L1–L2 when single/split-phase, phase A otherwise), `line_to_neutral` or `line_to_line` |
+| `voltage_gauge_min` / `voltage_gauge_max` | `200` / `280` | Expected voltage range. The midpoint is treated as nominal for the out-of-range colouring |
 | `nominal_frequency` | `60` | `50` or `60` Hz |
 
 Behaviour worth knowing:
@@ -215,7 +215,28 @@ Behaviour worth knowing:
 - **Stale data is never shown.** Until the first successful poll, and whenever the controller stops answering, values show `--`, the control buttons are disabled and the header shows "Connecting" or the reason it is offline ("No gateway", "No controller", "No network", "Bad reply"). The full reason is shown in a toast when the link drops, and in the web dashboard's OFFLINE badge and event log.
 - **Every control button asks for confirmation** (the prompt closes itself after 15 s), then a toast reports whether the controller accepted the command. Start and the transfer buttons are only enabled in Manual mode.
 - **The Alarms list names each active shutdown and warning** straight from the controller's status coils, whether or not the matching binary sensor is configured in YAML.
-- **Gauges change colour out of range** (amber, then red): voltage ±5 % / ±10 % and frequency ±1 Hz / ±3 Hz of nominal while running, load ≥85 % / >100 %, fuel <25 % / <10 %, coolant ≥95 °C / ≥105 °C, oil pressure <150 kPa / <100 kPa while running, battery <12.0 V / <11.5 V or >15.5 V (doubled on 24 V systems).
+- **Readings change colour out of range** (amber, then red): voltage ±5 % / ±10 % and frequency ±1 Hz / ±3 Hz of nominal while running, load ≥85 % / >100 %, fuel <25 % / <10 %, coolant ≥95 °C / ≥105 °C, oil pressure <150 kPa / <100 kPa while running, battery <12.0 V / <11.5 V or >15.5 V (doubled on 24 V systems).
+
+### Smooth scrolling
+
+LVGL draws in software, so three settings in the device YAML decide whether swiping between tabs is smooth or jumpy:
+
+```yaml
+esp32:
+  framework:
+    type: esp-idf
+    advanced:
+      compiler_optimization: PERF   # -O2 instead of the default -Os; firmware grows by roughly 15 %
+
+touchscreen:
+  - platform: gt911
+    update_interval: 16ms           # 50ms samples a drag only 20 times a second
+
+lvgl:
+  # no "rotation:" here
+```
+
+Leave `rotation:` out of `lvgl:` and mount the panel the right way up instead. ESPHome rotates every frame in software, and on the reference panel that was the largest single cost.
 
 ## Configuration
 
