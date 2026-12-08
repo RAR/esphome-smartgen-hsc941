@@ -3,6 +3,7 @@
 #include <esp_timer.h>
 #include <freertos/task.h>
 #include <cmath>
+#include <cstdio>
 
 namespace esphome {
 namespace speeduino_modbus {
@@ -67,6 +68,16 @@ static const FlagDef FLAG_DEFS[FLAG_COUNT] = {
     {REG_PROTECTION, 3},  // AFR
     {REG_PROTECTION, 4},  // coolant
     {REG_PROTECTION, 5},  // I/O pin error
+};
+
+// Names in the status JSON; indexed by SensorId and FlagId.
+static const char *const SENSOR_KEYS[SENSOR_COUNT] = {
+    "rpm",       "map",   "baro",     "coolant", "module_temp", "battery", "advance",     "dwell",
+    "sync_loss", "loops", "free_ram", "uptime",  "run_time",    "frames",  "replies",     "exceptions",
+};
+static const char *const FLAG_KEYS[FLAG_COUNT] = {
+    "running",      "cranking",  "full_sync", "half_sync", "protection", "soft_limiter", "second_table",
+    "test_mode",    "prot_rpm",  "prot_boost", "prot_oil", "prot_afr",   "prot_coolant", "io_error",
 };
 
 static inline uint32_t now_ms() { return (uint32_t) (esp_timer_get_time() / 1000); }
@@ -245,6 +256,43 @@ void SpeeduinoModbus::go_offline_() {
     if (had_data && this->flags_[i] != nullptr)
       this->flags_[i]->invalidate_state();
   }
+}
+
+void SpeeduinoModbus::append_status_json(std::string &out) {
+  char buf[40];
+  snprintf(buf, sizeof(buf), ",\"ignition\":{\"address\":%u", this->address_);
+  out += buf;
+  out += ",\"connected\":";
+  out += this->is_connected() ? "true" : "false";
+  out += ",\"fresh\":";
+  out += this->has_fresh_data() ? "true" : "false";
+  out += ",\"status\":\"";
+  out += this->get_status_text();
+  out += '"';
+  if (this->map_unknown_) {
+    snprintf(buf, sizeof(buf), ",\"map_version\":%u", this->seen_map_version_);
+    out += buf;
+  }
+  if (this->is_connected()) {
+    for (uint8_t i = 0; i < SENSOR_COUNT; i++) {
+      const float value = this->values_[i];
+      if (std::isnan(value))
+        continue;
+      // %.10g keeps a 32-bit seconds count exact and drops trailing zeros
+      snprintf(buf, sizeof(buf), ",\"%s\":%.10g", SENSOR_KEYS[i], (double) value);
+      out += buf;
+    }
+    out += ",\"flags\":{";
+    for (uint8_t i = 0; i < FLAG_COUNT; i++) {
+      if (i > 0)
+        out += ',';
+      out += '"';
+      out += FLAG_KEYS[i];
+      out += this->flag_values_[i] ? "\":true" : "\":false";
+    }
+    out += '}';
+  }
+  out += '}';
 }
 
 const char *SpeeduinoModbus::get_status_text() const {

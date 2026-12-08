@@ -1552,6 +1552,8 @@ void SmartgenHSC941::build_status_json(std::string &out) {
   this->build_sensors_json(out);
   out += ",\"binary\":";
   this->build_binary_sensors_json(out);
+  for (auto *companion : this->bus_companions_)
+    companion->append_status_json(out);
   out += '}';
 }
 

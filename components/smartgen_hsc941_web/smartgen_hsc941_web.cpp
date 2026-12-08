@@ -203,6 +203,11 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .io-item.on-red .io-state{background:#ef444428;color:var(--red)}
 .io-item.on-amber{color:var(--text);background:#f59e0b0d;border-color:#f59e0b25}
 .io-item.on-amber .io-state{background:#f59e0b28;color:var(--orange)}
+.ign-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;align-items:start}
+.ign-grid .io-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.ign-diag{grid-column:1/-1;color:var(--dim);font-size:.7rem;line-height:1.5;font-variant-numeric:tabular-nums;padding-top:8px;border-top:1px solid var(--border)}
+.card-hd .badge{margin-left:auto}
+@media(max-width:600px){.ign-grid{grid-template-columns:1fr}}
 
 /* ── Controls (shared button styles) ── */
 .ctrl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
@@ -621,6 +626,31 @@ html{scrollbar-color:var(--faint) var(--bg)}
   <div class="card-body"><div class="io-grid" id="ioPanel"></div></div>
  </div>
 </div>
+<!-- Ignition module (second Modbus device; shown only when configured) -->
+<div class="row r-full" id="ignSection" style="display:none">
+ <div class="card">
+  <div class="card-hd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg><h2>Ignition Module</h2><span class="badge badge-unk" id="ignBadge">--</span></div>
+  <div class="card-body">
+   <div class="ann-unk" id="ignNote" style="display:none;margin-bottom:12px"></div>
+   <div class="ign-grid">
+    <table class="dtable">
+     <tr><td class="dlbl">Engine Speed</td><td class="dval"><span id="ig_rpm">--</span><span class="dunit">RPM</span></td></tr>
+     <tr><td class="dlbl">Ignition Advance</td><td class="dval"><span id="ig_advance">--</span><span class="dunit">&#176;</span></td></tr>
+     <tr><td class="dlbl">Dwell</td><td class="dval"><span id="ig_dwell">--</span><span class="dunit">ms</span></td></tr>
+     <tr><td class="dlbl">Manifold Pressure</td><td class="dval"><span id="ig_map">--</span><span class="dunit punit">kPa</span></td></tr>
+     <tr><td class="dlbl">Barometer</td><td class="dval"><span id="ig_baro">--</span><span class="dunit punit">kPa</span></td></tr>
+     <tr><td class="dlbl">Coolant Temperature</td><td class="dval"><span id="ig_coolant">--</span><span class="dunit tunit">&#176;C</span></td></tr>
+     <tr><td class="dlbl">Module Temperature</td><td class="dval"><span id="ig_module_temp">--</span><span class="dunit tunit">&#176;C</span></td></tr>
+     <tr><td class="dlbl">Battery Voltage</td><td class="dval"><span id="ig_battery">--</span><span class="dunit">V</span></td></tr>
+     <tr><td class="dlbl">Sync Losses</td><td class="dval"><span id="ig_sync_loss">--</span></td></tr>
+     <tr><td class="dlbl">Engine Run Time</td><td class="dval"><span id="ig_run_time">--</span></td></tr>
+    </table>
+    <div class="io-grid" id="ignFlags"></div>
+    <div class="ign-diag" id="ignDiag"></div>
+   </div>
+  </div>
+ </div>
+</div>
 <!-- Fuel Level -->
 <div class="row r-full" id="fuelSection" style="display:none">
  <div class="card">
@@ -1000,6 +1030,51 @@ function initPanels(){
  let ih='';
  IOS.forEach(io=>{if(io.g){ih+=`<div class="io-subhd">${io.g}</div>`;return;}ih+=`<div class="io-item off-state" id="io_${io.k}"><span class="lamp off" id="iol_${io.k}"></span><span class="io-lbl">${io.l}</span><span class="io-state">OFF</span></div>`;});
  document.getElementById('ioPanel').innerHTML=ih;
+ let gh='';
+ IGN_FLAGS.forEach(io=>{if(io.g){gh+=`<div class="io-subhd">${io.g}</div>`;return;}gh+=`<div class="io-item off-state" id="ign_${io.k}"><span class="lamp off"></span><span class="io-lbl">${io.l}</span><span class="io-state">--</span></div>`;});
+ document.getElementById('ignFlags').innerHTML=gh;
+}
+/* Ignition module: a second Modbus device with its own link state. The card
+   stays hidden until the status payload carries an "ignition" block. */
+const IGN_FLAGS=[
+ {k:'running',l:'Running',c:'green'},{k:'cranking',l:'Cranking',c:'blue'},
+ {k:'full_sync',l:'Full Sync',c:'green'},{k:'half_sync',l:'Half Sync',c:'blue'},
+ {k:'soft_limiter',l:'Soft Limiter',c:'amber'},{k:'second_table',l:'Second Spark Table',c:'blue'},
+ {k:'test_mode',l:'Hardware Test Mode',c:'amber'},
+ {g:'Engine Protection'},
+ {k:'prot_rpm',l:'RPM Limit',c:'red'},{k:'prot_coolant',l:'Coolant',c:'red'},{k:'prot_oil',l:'Oil',c:'red'},
+ {k:'prot_boost',l:'Boost',c:'red'},{k:'prot_afr',l:'AFR',c:'red'},{k:'io_error',l:'I/O Pin Error',c:'red'}
+];
+let ignSeen=false;
+function ignDur(s){if(s==null)return'--';s=Math.floor(s);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+ return d?d+'d '+h+'h':h?h+'h '+m+'m':m?m+'m '+(s%60)+'s':s+'s';}
+function updateIgnition(g){
+ const sec=document.getElementById('ignSection');if(!sec)return;
+ if(!g){if(!ignSeen)return;g={connected:false,status:'No contact with the monitor'};}
+ ignSeen=true;sec.style.display='';
+ const on=!!g.connected,bd=document.getElementById('ignBadge'),note=document.getElementById('ignNote');
+ if(on){bd.textContent='ONLINE';bd.className='badge badge-conn';}
+ else if(g.status==='Waiting for first reading'){bd.textContent='CONNECTING';bd.className='badge badge-unk';}
+ else{bd.textContent='OFFLINE';bd.className='badge badge-disc';}
+ if(on){note.style.display='none';}
+ else{
+  const why=g.map_version!=null?'It reports register map version '+g.map_version+', which this firmware cannot decode':(g.status||'Not answering');
+  note.style.display='';
+  note.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 015.8 1c0 2-3 2.5-3 4.5"/><line x1="12" y1="17.5" x2="12.01" y2="17.5"/></svg><div>Ignition module not readable<span>'+esc(why)+'. Its readings are not shown until it answers.</span></div>';
+ }
+ const set=(id,t)=>{const e=document.getElementById(id);if(e)e.textContent=t;};
+ const n=(v,d)=>on&&v!=null?v.toFixed(d):'--';
+ set('ig_rpm',n(g.rpm,0));set('ig_advance',n(g.advance,0));set('ig_dwell',n(g.dwell,2));
+ set('ig_map',on?pressVal(g.map,usePsi?1:0):'--');set('ig_baro',on?pressVal(g.baro,usePsi?1:0):'--');
+ set('ig_coolant',on?tempVal(g.coolant,0):'--');set('ig_module_temp',on?tempVal(g.module_temp,0):'--');
+ set('ig_battery',n(g.battery,1));set('ig_sync_loss',n(g.sync_loss,0));set('ig_run_time',on?ignDur(g.run_time):'--');
+ const fl=on?(g.flags||{}):{};
+ IGN_FLAGS.forEach(io=>{if(io.g)return;const row=document.getElementById('ign_'+io.k);if(!row)return;const v=!!fl[io.k];
+  row.className='io-item '+(v?'on-'+io.c:'off-state');
+  row.querySelector('.lamp').className='lamp '+(v?io.c:'off');
+  row.querySelector('.io-state').textContent=on?(v?'ON':'OFF'):'--';});
+ const dg=document.getElementById('ignDiag');
+ if(dg)dg.textContent='Modbus unit '+(g.address!=null?g.address:'--')+(on?' \u00b7 powered for '+ignDur(g.uptime)+' \u00b7 '+n(g.loops,0)+' loops/s \u00b7 '+n(g.free_ram,0)+' bytes free \u00b7 bus: '+n(g.frames,0)+' frames heard, '+n(g.replies,0)+' answered, '+n(g.exceptions,0)+' rejected':'');
 }
 
 /* ── Formatters ── */
@@ -1141,6 +1216,7 @@ function update(d){
   const st=row?row.querySelector('.io-state'):null;
   if(st)st.textContent=live?(on?'ON':'OFF'):'--';
  });
+ updateIgnition(d.ignition);
  // Ambient temperature
  if(d.ambient_temp!=null){
   const ai=document.getElementById('ambItem');if(ai)ai.style.display='';
@@ -1973,7 +2049,7 @@ function relabelIO(d){
 }
 
 /* ── Multi-language ── */
-const I18N={es:{'Monitoring':'Monitoreo','Configuration':'Configuraci\u00f3n','Controller':'Controlador','History':'Historial','Controls':'Controles','Generator Output':'Salida Generador','Engine':'Motor','Alarms':'Alarmas','Inputs / Outputs':'E/S','Fuel Estimate':'Combustible','Exercise Schedule':'Ejercicio','Relay Thermostat':'Termostato','Maintenance Tracker':'Mantenimiento','Controller Parameters':'Par\u00e1metros del Controlador','Runtime &amp; Totals':'Totales','Runtime History':'Historial Ejecuci\u00f3n','Event Log':'Registro','Board Relays':'Rel\u00e9s'},fr:{'Monitoring':'Surveillance','Configuration':'Configuration','Controller':'Contr\u00f4leur','History':'Historique','Controls':'Commandes','Generator Output':'Sortie G\u00e9n\u00e9rateur','Engine':'Moteur','Alarms':'Alarmes','Inputs / Outputs':'E/S','Fuel Estimate':'Carburant','Exercise Schedule':'Exercice','Relay Thermostat':'Thermostat','Maintenance Tracker':'Maintenance','Controller Parameters':'Param\u00e8tres Contr\u00f4leur','Runtime &amp; Totals':'Totaux','Runtime History':'Historique','Event Log':'Journal','Board Relays':'Relais'}};
+const I18N={es:{'Monitoring':'Monitoreo','Configuration':'Configuraci\u00f3n','Controller':'Controlador','History':'Historial','Controls':'Controles','Generator Output':'Salida Generador','Engine':'Motor','Alarms':'Alarmas','Inputs / Outputs':'E/S','Fuel Estimate':'Combustible','Exercise Schedule':'Ejercicio','Relay Thermostat':'Termostato','Maintenance Tracker':'Mantenimiento','Controller Parameters':'Par\u00e1metros del Controlador','Runtime &amp; Totals':'Totales','Runtime History':'Historial Ejecuci\u00f3n','Event Log':'Registro','Board Relays':'Rel\u00e9s','Ignition Module':'M\u00f3dulo de Encendido'},fr:{'Monitoring':'Surveillance','Configuration':'Configuration','Controller':'Contr\u00f4leur','History':'Historique','Controls':'Commandes','Generator Output':'Sortie G\u00e9n\u00e9rateur','Engine':'Moteur','Alarms':'Alarmes','Inputs / Outputs':'E/S','Fuel Estimate':'Carburant','Exercise Schedule':'Exercice','Relay Thermostat':'Thermostat','Maintenance Tracker':'Maintenance','Controller Parameters':'Param\u00e8tres Contr\u00f4leur','Runtime &amp; Totals':'Totaux','Runtime History':'Historique','Event Log':'Journal','Board Relays':'Relais','Ignition Module':'Module Allumage'}};
 let i18nDone=false;
 function applyI18n(lang){if(i18nDone||!lang||lang==='en')return;const t=I18N[lang];if(!t)return;i18nDone=true;
  document.querySelectorAll('.nav-tab').forEach(e=>{const k=e.textContent.trim();if(t[k])e.textContent=t[k];});

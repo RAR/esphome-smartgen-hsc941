@@ -50,6 +50,9 @@ enum LinkError : uint8_t {
 class BusCompanion {
  public:
   virtual void poll_bus(SmartgenHSC941 *hub, LinkError hub_error) = 0;
+  // Adds this device's part of the status JSON the web dashboard reads:
+  // `,"<key>":{...}`, leading comma included. Called from the HTTP task.
+  virtual void append_status_json(std::string &out) {}
 };
 
 class SmartgenButton : public button::Button, public Component {

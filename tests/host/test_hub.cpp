@@ -47,6 +47,10 @@ int main(int argc, char **argv) {
   CHECK(iuptime.state == 65538); CHECK(iruntime.state == 600); CHECK(iframes.state == 1); CHECK(iver.state == 1);
   CHECK(irun.state); CHECK(!icrank.state); CHECK(isync.state); CHECK(icoolprot.state); CHECK(!ioilprot.state);
   CHECK(ign.get_value(SENSOR_MAP) == 98); CHECK(ign.get_flag(FLAG_RUNNING));
+  { std::string js; hub.build_status_json(js);
+    CHECK(js.find(",\"ignition\":{\"address\":2,\"connected\":true,\"fresh\":true,\"status\":\"\",\"rpm\":1800,") != std::string::npos);
+    CHECK(js.find("\"coolant\":-10,") != std::string::npos); CHECK(js.find("\"uptime\":65538,") != std::string::npos);
+    CHECK(js.find("\"flags\":{\"running\":true,\"cranking\":false,") != std::string::npos); CHECK(js.back() == '}'); }
   { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"\"") != std::string::npos); CHECK(js.find("\"online\":true") != std::string::npos); }
   // 2: coil write echo
   CHECK(hub.write_coil(0, true)); CHECK(hub.write_coil(7, true));
@@ -81,6 +85,8 @@ int main(int argc, char **argv) {
   CHECK(std::isnan(ign.get_value(SENSOR_RPM))); CHECK(!ign.get_flag(FLAG_RUNNING));
   CHECK(std::string(ign.get_status_text()) == (rtu ? "No reply from ignition module" : "Gateway up, ignition module silent"));
   CHECK(hub.has_fresh_data()); CHECK(hub.get_link_error() == LINK_OK); CHECK(va.state == 21);
+  { std::string js; hub.build_status_json(js); CHECK(js.find("\"ignition\":{\"address\":2,\"connected\":false,\"fresh\":false,\"status\":\"") != std::string::npos);
+    CHECK(js.find("\"rpm\"", js.find("\"ignition\"")) == std::string::npos); }
   // 6d: it is back, but a silent module is only asked again after the retry interval
   CHECK(hub.write_coil(62, true));
   poll(); CHECK(!ign.is_connected());

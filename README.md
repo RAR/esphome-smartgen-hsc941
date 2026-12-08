@@ -299,7 +299,9 @@ The module is read once per hub `update_interval`, after the controller's own po
 | `rpm_limit_protection`, `boost_protection`, `oil_protection`, `afr_protection`, `coolant_protection`, `io_error` | Which protection |
 | `soft_limiter`, `second_spark_table`, `hardware_test_mode` | |
 
-Every entry is optional. The values are not shown on the web dashboard or the touch display.
+Every entry is optional.
+
+With the web dashboard configured, an **Ignition Module** card appears on the Monitoring tab. It needs no entities: it reads the component directly, so it shows every reading above whether or not you gave it a sensor. The touch display does not show the module.
 
 ## Configuration
 

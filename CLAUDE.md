@@ -52,6 +52,7 @@ Transport is chosen in YAML: `tx_pin`/`rx_pin` (local RS485 UART; `rs485_hw_mode
 - Reads a Speeduino ignition module's read-only Modbus slave (registers 0–22, FC03) as a second unit, default address 2. Register map authority: `modbusRegister_t` in `speeduino/comms_modbus.h` of github.com/RAR/speeduino, branch `modbus-rtu`. Never write to it.
 - It has no transport of its own: it implements the hub's `BusCompanion` and is called from `do_poll_()` after the HSC941's reads, using `read_holding_registers_from(unit, ...)`. Its failures never touch the hub's `comm_failures_`.
 - `sensor.py` / `binary_sensor.py` map config keys to the `SensorId` / `FlagId` enums; the register and scaling tables (`SENSOR_DEFS`, `FLAG_DEFS`) in the `.cpp` are indexed by those enums, so keep the order in step.
+- Web dashboard: `append_status_json()` adds an `"ignition"` block to the hub's status JSON (via `BusCompanion`, so the web component never includes this one); the page's `updateIgnition()` shows the Ignition Module card only when that block is present.
 - Verified against the fake gateway only; no hardware has run it.
 
 The web and display components reference the hub via `smartgen_hsc941_id` and calls its accessor methods (`get_engine_rpm()`, `build_sensors_json()`, `is_engine_running()`, etc.).

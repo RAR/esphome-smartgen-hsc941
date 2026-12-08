@@ -72,6 +72,10 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   // Runs on the hub's bus task.
   void poll_bus(smartgen_hsc941::SmartgenHSC941 *hub, smartgen_hsc941::LinkError hub_error) override;
 
+  // `,"ignition":{...}` for the web dashboard. Readings are present only
+  // while connected.
+  void append_status_json(std::string &out) override;
+
   // --- Link state, separate from the HSC941's (main loop only) ---
   // The module is answering and its register map is one this code knows.
   bool is_connected() const { return this->state_ == STATE_ONLINE; }
