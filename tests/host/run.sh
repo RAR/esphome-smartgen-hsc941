@@ -7,8 +7,12 @@ SRC=../../components/smartgen_hsc941
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"; [ -n "${SP:-}" ] && kill "$SP" 2>/dev/null || true' EXIT
 
-g++ -std=gnu++17 -g -fsanitize=address,undefined -Wall -Istubs -I"$SRC" \
-    test_hub.cpp "$SRC/smartgen_hsc941.cpp" -o "$OUT/test_hub"
+# The ignition-module component includes the hub by its ESPHome path.
+mkdir -p "$OUT/inc/esphome"
+ln -s "$(realpath ../../components)" "$OUT/inc/esphome/components"
+
+g++ -std=gnu++17 -g -fsanitize=address,undefined -Wall -Istubs -I"$SRC" -I"$SRC/../speeduino_modbus" -I"$OUT/inc" \
+    test_hub.cpp "$SRC/smartgen_hsc941.cpp" "$SRC/../speeduino_modbus/speeduino_modbus.cpp" -o "$OUT/test_hub"
 
 status=0
 port=15020

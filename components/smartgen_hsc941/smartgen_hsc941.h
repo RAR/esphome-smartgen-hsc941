@@ -41,6 +41,17 @@ enum LinkError : uint8_t {
   LINK_BUSY,                  // bus mutex timeout
 };
 
+// Another Modbus device on the same bus (same RS485 line, or behind the same
+// gateway), read through the hub's transport. The hub calls poll_bus() from
+// the task that does its own Modbus I/O, after each of its own polls, so a
+// companion never overlaps a controller request. hub_error is the outcome of
+// the controller poll that just ran: when it says the gateway itself is out of
+// reach there is no point sending anything.
+class BusCompanion {
+ public:
+  virtual void poll_bus(SmartgenHSC941 *hub, LinkError hub_error) = 0;
+};
+
 class SmartgenButton : public button::Button, public Component {
  public:
   void set_parent(SmartgenHSC941 *parent) { this->parent_ = parent; }
@@ -96,6 +107,16 @@ class SmartgenHSC941 : public PollingComponent {
   // Read config parameter registers (0x0042-0x00E9, 168 regs) on demand
   // Returns true if all reads succeed.  data[] must hold at least 168 uint16_t.
   bool read_config_block(uint16_t *data);
+
+  // --- Other units on the same bus (see BusCompanion) ---
+  // Register before setup() runs (from generated code); the list is read by
+  // the poll task afterwards and must not change.
+  void register_bus_companion(BusCompanion *companion) { this->bus_companions_.push_back(companion); }
+  // FC03 read from any unit address. Blocking; call it only from poll_bus().
+  // On failure get_last_transaction_error() says why (LINK_OK if the reply
+  // framed correctly but was not the expected read response).
+  bool read_holding_registers_from(uint8_t unit, uint16_t start_address, uint16_t quantity, uint16_t *reg_data);
+  LinkError get_last_transaction_error() const { return this->txn_error_; }
 
   // Communication health
   bool is_connected() const { return this->comm_failures_ < MAX_FAILURES; }
@@ -354,7 +375,9 @@ class SmartgenHSC941 : public PollingComponent {
   bool transact_rtu_(const uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
   bool transact_mbap_(const uint8_t *request, size_t req_len, uint8_t *response, size_t *resp_len, size_t expected_len);
   bool read_coils_(uint16_t start_address, uint16_t quantity, uint8_t *coil_data, size_t *data_len);
-  bool read_holding_registers_(uint16_t start_address, uint16_t quantity, uint16_t *reg_data);
+  bool read_holding_registers_(uint16_t start_address, uint16_t quantity, uint16_t *reg_data) {
+    return this->read_holding_registers_from(this->address_, start_address, quantity, reg_data);
+  }
   void set_flow_control_(bool transmit);
 
   // CRC-16 Modbus
@@ -401,6 +424,7 @@ class SmartgenHSC941 : public PollingComponent {
   static void poll_task_func_(void *arg);
   void do_poll_();
   void process_poll_results_(const PollResult &result);
+  std::vector<BusCompanion *> bus_companions_;
 
   // Async coil-write queue drained by the poll task (see queue_coil_write)
   QueueHandle_t coil_write_queue_{nullptr};

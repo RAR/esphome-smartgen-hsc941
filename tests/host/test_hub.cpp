@@ -2,8 +2,11 @@
 // fake_gateway.py; the ESP-IDF / ESPHome headers come from stubs/.
 #define protected public
 #include "smartgen_hsc941.h"
+#include "speeduino_modbus.h"
+#include <unistd.h>
 #include <cassert>
 using namespace esphome; using namespace esphome::smartgen_hsc941;
+using namespace esphome::speeduino_modbus;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 int main(int argc, char **argv) {
@@ -14,13 +17,36 @@ int main(int argc, char **argv) {
   hub.set_gen_voltage_a_sensor(&va); hub.set_engine_speed_sensor(&rpm); hub.set_engine_total_hours_sensor(&hours);
   hub.set_phase_a_active_power_sensor(&pa);
   hub.set_common_alarm_binary_sensor(&alarm); hub.set_common_warning_binary_sensor(&warn); hub.set_in_auto_mode_binary_sensor(&automode);
-  hub.setup(); hub.dump_config();
+  // The ignition module at unit 2 shares the bus for the whole run, so every
+  // hub check below also proves the second device does not disturb the first.
+  SpeeduinoModbus ign; ign.set_hub(&hub); ign.set_address(2); ign.set_retry_interval(2500);
+  sensor::Sensor irpm, icoolant, ibatt, iadv, idwell, iuptime, iruntime, iframes, iver;
+  binary_sensor::BinarySensor iconn, irun, icrank, isync, icoolprot, ioilprot;
+  ign.set_sensor(SENSOR_RPM, &irpm); ign.set_sensor(SENSOR_COOLANT_TEMPERATURE, &icoolant);
+  ign.set_sensor(SENSOR_BATTERY_VOLTAGE, &ibatt); ign.set_sensor(SENSOR_IGNITION_ADVANCE, &iadv);
+  ign.set_sensor(SENSOR_DWELL, &idwell); ign.set_sensor(SENSOR_UPTIME, &iuptime);
+  ign.set_sensor(SENSOR_ENGINE_RUN_TIME, &iruntime); ign.set_sensor(SENSOR_BUS_FRAMES, &iframes);
+  ign.set_map_version_sensor(&iver); ign.set_connected_binary_sensor(&iconn);
+  ign.set_flag(FLAG_RUNNING, &irun); ign.set_flag(FLAG_CRANKING, &icrank); ign.set_flag(FLAG_FULL_SYNC, &isync);
+  ign.set_flag(FLAG_COOLANT_PROTECTION, &icoolprot); ign.set_flag(FLAG_OIL_PROTECTION, &ioilprot);
+  hub.register_bus_companion(&ign);
+  auto poll = [&]() { hub.update(); hub.loop(); ign.loop(); };
+  hub.setup(); ign.setup(); hub.dump_config(); ign.dump_config();
+  CHECK(!ign.is_connected()); CHECK(std::string(ign.get_status_text()) == "Waiting for first reading");
   // 1: normal poll (server sends a stale-tid frame first in tcp mode)
   hub.update(); hub.loop();
   CHECK(hub.is_connected()); CHECK(va.state == 7 * 3); CHECK(rpm.state == 0x17 * 3);
   CHECK(hours.state == (float) ((0x2A * 3) * 65536 + 0x2B * 3)); CHECK(std::fabs(pa.state - 0x37 * 3 * 0.1f) < 0.01f);
   CHECK(alarm.state == true); CHECK(warn.state == false); CHECK(automode.state == (41 % 3 == 0));
   CHECK(hub.has_fresh_data()); CHECK(hub.get_link_error() == LINK_OK);
+  // 1a: the same cycle read the ignition module
+  ign.loop();
+  CHECK(ign.is_connected()); CHECK(ign.has_fresh_data()); CHECK(iconn.state); CHECK(std::string(ign.get_status_text()).empty());
+  CHECK(irpm.state == 1800); CHECK(icoolant.state == -10); CHECK(std::fabs(ibatt.state - 13.8f) < 0.01f);
+  CHECK(iadv.state == -5); CHECK(std::fabs(idwell.state - 3.2f) < 0.001f);
+  CHECK(iuptime.state == 65538); CHECK(iruntime.state == 600); CHECK(iframes.state == 1); CHECK(iver.state == 1);
+  CHECK(irun.state); CHECK(!icrank.state); CHECK(isync.state); CHECK(icoolprot.state); CHECK(!ioilprot.state);
+  CHECK(ign.get_value(SENSOR_MAP) == 98); CHECK(ign.get_flag(FLAG_RUNNING));
   { std::string js; hub.build_status_json(js); CHECK(js.find("\"link_error\":\"\"") != std::string::npos); CHECK(js.find("\"online\":true") != std::string::npos); }
   // 2: coil write echo
   CHECK(hub.write_coil(0, true)); CHECK(hub.write_coil(7, true));
@@ -44,6 +70,31 @@ int main(int argc, char **argv) {
   CHECK(hub.write_coil(54, true)); hub.update(); hub.loop();
   CHECK(hub.get_link_error() == (rtu ? LINK_NO_RESPONSE : LINK_GATEWAY_SILENT));
   CHECK(hub.write_coil(53, true)); hub.update(); hub.loop(); CHECK(hub.get_link_error() == LINK_OK);
+  // 6c: ignition module stops answering. The controller stays connected; the
+  // module is reported gone after three misses and its readings are withdrawn.
+  ign.loop(); CHECK(ign.has_fresh_data());  // take in the polls the steps above ran
+  const float frames_before = iframes.state;
+  CHECK(hub.write_coil(60, true));
+  poll(); CHECK(ign.is_connected()); CHECK(!ign.has_fresh_data()); CHECK(hub.has_fresh_data());
+  poll(); poll();
+  CHECK(!ign.is_connected()); CHECK(!iconn.state); CHECK(std::isnan(irpm.state)); CHECK(!irun.has_state());
+  CHECK(std::isnan(ign.get_value(SENSOR_RPM))); CHECK(!ign.get_flag(FLAG_RUNNING));
+  CHECK(std::string(ign.get_status_text()) == (rtu ? "No reply from ignition module" : "Gateway up, ignition module silent"));
+  CHECK(hub.has_fresh_data()); CHECK(hub.get_link_error() == LINK_OK); CHECK(va.state == 21);
+  // 6d: it is back, but a silent module is only asked again after the retry interval
+  CHECK(hub.write_coil(62, true));
+  poll(); CHECK(!ign.is_connected());
+  usleep(2600000);
+  poll(); CHECK(ign.is_connected()); CHECK(iconn.state); CHECK(irpm.state == 1800); CHECK(irun.has_state());
+  CHECK(iframes.state == frames_before + 1);  // the skipped poll sent it nothing
+  // 6e: a register map this code does not know is reported, not decoded
+  CHECK(hub.write_coil(61, true)); poll();
+  CHECK(!ign.is_connected()); CHECK(ign.is_map_unknown()); CHECK(iver.state == 2); CHECK(std::isnan(irpm.state));
+  CHECK(std::string(ign.get_status_text()) == "Unknown register map");
+  CHECK(hub.write_coil(62, true)); poll(); CHECK(ign.is_connected()); CHECK(!ign.is_map_unknown()); CHECK(irpm.state == 1800);
+  // 6f: with the gateway answering for nobody, the module is not asked at all
+  CHECK(hub.write_coil(54, true)); poll(); CHECK(!ign.has_fresh_data()); CHECK(hub.write_coil(53, true)); poll();
+  CHECK(ign.has_fresh_data());
   // 7: server gone -> 5 failed polls -> disconnected, stays disconnected past a uint8 wrap
   hub.write_coil(98, true);  // tells server to exit
   usleep(300000);

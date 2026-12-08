@@ -6,6 +6,12 @@ coils switch on a fault so the hub's error handling can be exercised:
   52 reads return exception 0x0B (gateway: target did not respond)
   54 reads go unanswered      53 clear 52/54
   98 exit                     99 exception 0x02
+
+Unit 2 is a Speeduino ignition module (read-only, registers 0-31, at most 29
+per request). Writes to these unit 1 coils change how it behaves:
+  60 unit 2 absent (tcp: gateway exception 0x0B, rtu: silence)
+  61 unit 2 reports register map version 2
+  62 clear 60/61
 """
 import socket, struct, sys, time
 mode, port = sys.argv[1], int(sys.argv[2])
@@ -15,10 +21,23 @@ def crc(b):
         c ^= x
         for _ in range(8): c = (c >> 1) ^ 0xA001 if c & 1 else c >> 1
     return struct.pack('<H', c)
-def handle(pdu):
+def speeduino(fc, addr, qty):
+    """the ignition module at unit 2"""
+    global frames, replies
+    if unit2 == 'absent': return bytes([fc | 0x80, 0x0B]) if mode == 'tcp' else None
+    frames += 1
+    assert fc in (3, 4), 'only reads may be sent to the ignition module'
+    if qty == 0 or qty > 29: return bytes([fc | 0x80, 3])
+    if addr + qty > 32: return bytes([fc | 0x80, 2])
+    regs = [2 if unit2 == 'v2' else 1, 0b00000101, 0b010000, 1800, 98, 101, 0xFFF6, 35, 138, 0xFFFB, 3200, 4, 77,
+            1000, 1500, 0, 1, 2, 0, 600, frames & 0xFFFF, replies & 0xFFFF, 0] + [0xDEAD] * 9
+    replies += 1
+    return bytes([fc, qty * 2]) + b''.join(struct.pack('>H', r) for r in regs[addr:addr + qty])
+def handle(unit, pdu):
     """returns (response pdu or None for silence, action)"""
-    global fault
+    global fault, unit2
     fc = pdu[0]; addr, val = struct.unpack('>HH', pdu[1:5])
+    if unit == 2 and not (fc in (1, 3) and fault): return speeduino(fc, addr, val), None
     if fc in (1, 3) and fault == 'gw': return bytes([fc | 0x80, 0x0B]), None
     if fc in (1, 3) and fault == 'silent': return None, None
     if fc == 1:
@@ -32,8 +51,9 @@ def handle(pdu):
         if addr == 99: return bytes([0x85, 2]), None
         if addr == 51: return None, None
         if addr in (52, 53, 54): fault = {52: 'gw', 53: None, 54: 'silent'}[addr]
+        if addr in (60, 61, 62): unit2 = {60: 'absent', 61: 'v2', 62: None}[addr]
         return pdu, {50: 'drop', 98: 'exit'}.get(addr)
-fault = None
+fault = None; unit2 = None; frames = replies = 0
 def recvn(c, n):
     b = b''
     while len(b) < n:
@@ -52,7 +72,7 @@ while True:
                 assert pid == 0
             else:
                 f = recvn(c, 8); assert crc(f[:6]) == f[6:], 'bad crc'; unit, pdu = f[0], f[1:6]
-            r, act = handle(pdu)
+            r, act = handle(unit, pdu)
             if r is not None:
                 if mode == 'tcp':
                     out = b''

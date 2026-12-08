@@ -438,6 +438,7 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
   uint8_t frame[RTU_MAX_FRAME];
   if (req_len + 2 > sizeof(frame) || expected_len + 2 > sizeof(frame) || expected_len < 3)
     return false;
+  const uint8_t unit = request[0];  // frame[] is reused for the response
 
   memcpy(frame, request, req_len);
   uint16_t crc = crc16_(frame, req_len);
@@ -539,8 +540,8 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
   }
 
   // Verify slave address
-  if (frame[0] != this->address_) {
-    ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, frame[0]);
+  if (frame[0] != unit) {
+    ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", unit, frame[0]);
     return this->fail_(LINK_BAD_RESPONSE);
   }
 
@@ -634,8 +635,8 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
       ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", response[1], response[2]);
       return this->fail_(exception_error_(response[2]));
     }
-    if (response[0] != this->address_) {
-      ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", this->address_, response[0]);
+    if (response[0] != request[0]) {
+      ESP_LOGW(TAG, "Address mismatch: expected %u, got %u", request[0], response[0]);
       return false;
     }
     if (frame_len != expected_len) {
@@ -694,14 +695,15 @@ bool SmartgenHSC941::read_coils_(uint16_t start_address, uint16_t quantity,
 // ============================================================
 //  Read Holding Registers (Function Code 03H)
 // ============================================================
-bool SmartgenHSC941::read_holding_registers_(uint16_t start_address, uint16_t quantity,
-                                              uint16_t *reg_data) {
+bool SmartgenHSC941::read_holding_registers_from(uint8_t unit, uint16_t start_address, uint16_t quantity,
+                                                 uint16_t *reg_data) {
+  this->txn_error_ = LINK_OK;
   // Modbus allows at most 125 registers per FC03 request
   if (quantity == 0 || quantity > 125)
     return false;
 
   uint8_t request[6];
-  request[0] = this->address_;
+  request[0] = unit;
   request[1] = FC_READ_HOLDING_REGISTERS;
   request[2] = (start_address >> 8) & 0xFF;
   request[3] = start_address & 0xFF;
@@ -1266,6 +1268,11 @@ void SmartgenHSC941::do_poll_() {
   this->poll_result_ = result;
   this->poll_data_ready_ = true;
   if (this->poll_mutex_) xSemaphoreGive(this->poll_mutex_);
+
+  // Other units on the bus go last, so they can never delay the controller's
+  // own readings.
+  for (auto *companion : this->bus_companions_)
+    companion->poll_bus(this, (result.coils_ok || result.regs_ok) ? LINK_OK : result.error);
 }
 
 // ============================================================

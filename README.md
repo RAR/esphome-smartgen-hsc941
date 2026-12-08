@@ -11,6 +11,7 @@ An [ESPHome](https://esphome.io/) external component for the **SmartGen HSC941**
 - Optional flow control pin for RS485 DE/RE direction control
 - **Modbus TCP / RTU-over-TCP** transport for boards with no RS485 port, or to share the bus through a gateway or proxy
 - Optional on-device **LVGL touch display** component (`smartgen_hsc941_display`, ESP32-P4)
+- Optional **ignition module** readings (`speeduino_modbus`): a Speeduino module as a second Modbus device on the same bus
 - Auto-detects communication failures and reports status in Home Assistant
 
 ## Screenshots
@@ -237,6 +238,68 @@ lvgl:
 ```
 
 Leave `rotation:` out of `lvgl:` and mount the panel the right way up instead. ESPHome rotates every frame in software, and on the reference panel that was the largest single cost.
+
+## Ignition Module (Companion Component)
+
+`speeduino_modbus` reads a Speeduino ignition module as a second Modbus device on the same bus as the HSC941: the same RS485 line, or the same gateway. It needs the module firmware's read-only Modbus slave ([RAR/speeduino](https://github.com/RAR/speeduino), branch `modbus-rtu`). It only reads, and it is optional: without this block nothing changes.
+
+> This has been tested against a simulated module only. No hardware has run it yet.
+
+```yaml
+speeduino_modbus:
+  smartgen_hsc941_id: hub   # the hub whose bus the module shares
+  address: 2                # the module's slave address, set in its tune (default 2)
+  retry_interval: 30s       # how often to ask again once it has stopped answering (default 30s)
+
+sensor:
+  - platform: speeduino_modbus
+    rpm:
+      name: "Ignition RPM"
+    battery_voltage:
+      name: "Ignition Battery"
+
+binary_sensor:
+  - platform: speeduino_modbus
+    connected:
+      name: "Ignition Module Connected"
+    full_sync:
+      name: "Ignition Sync"
+```
+
+The module is read once per hub `update_interval`, after the controller's own poll, so it cannot delay the controller's readings. Its link state is separate from the HSC941's:
+
+- After three missed reads `connected` turns off and the readings become unknown, so a stale RPM is never shown.
+- A module that is not answering is then asked only every `retry_interval`, because each unanswered request costs a full reply timeout.
+- If the module reports a register map version this component does not know, it logs an error and decodes nothing. `map_version` still shows the number.
+
+| Sensor | Unit | Notes |
+|---|---|---|
+| `rpm` | RPM | |
+| `map` | kPa | Manifold pressure |
+| `barometer` | kPa | |
+| `coolant_temperature` | °C | |
+| `module_temperature` | °C | The board's own thermistor |
+| `battery_voltage` | V | |
+| `ignition_advance` | ° | |
+| `dwell` | ms | |
+| `sync_loss_count` | | |
+| `engine_run_time` | s | Since the engine started; 0 when stopped |
+| `uptime` | s | Diagnostic: since the module powered on |
+| `loops_per_second` | | Diagnostic |
+| `free_ram` | B | Diagnostic |
+| `bus_frames`, `bus_replies`, `bus_exceptions` | | Diagnostic: the module's Modbus counters, each wraps at 65535 |
+| `map_version` | | Diagnostic: register map version |
+
+| Binary sensor | Meaning |
+|---|---|
+| `connected` | The module answers and its register map is known |
+| `running`, `cranking` | Engine state as the module sees it |
+| `full_sync`, `half_sync` | Trigger sync |
+| `protection_active` | Any engine protection is active |
+| `rpm_limit_protection`, `boost_protection`, `oil_protection`, `afr_protection`, `coolant_protection`, `io_error` | Which protection |
+| `soft_limiter`, `second_spark_table`, `hardware_test_mode` | |
+
+Every entry is optional. The values are not shown on the web dashboard or the touch display.
 
 ## Configuration
 
