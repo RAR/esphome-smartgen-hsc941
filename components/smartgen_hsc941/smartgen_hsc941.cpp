@@ -35,15 +35,21 @@ static const uint8_t FC_WRITE_SINGLE_REGISTER = 0x06;
 static const uint32_t RESPONSE_TIMEOUT_MS = 500;
 static const uint32_t INTER_FRAME_DELAY_MS = 5;
 static const uint32_t TX_SETTLE_US = 200;
-static const uint32_t BUS_MUTEX_TIMEOUT_MS = 2000;
 
-// TCP timing. The response timeout is longer than the serial one because the
-// gateway's own serial timeout plus network latency sits inside it. Connect is
-// kept short of BUS_MUTEX_TIMEOUT_MS so a web command waiting on the bus isn't
-// starved by one unreachable-gateway attempt.
+// TCP timing. The response timeout (tcp_response_timeout_ms_, 5 s by default)
+// is much longer than the serial one: the gateway's own line timeout (about
+// 1 s), requests queued ahead of ours and a slow WiFi module all sit inside
+// it. Giving up early means closing the connection mid-request, and a gateway
+// that misses that close keeps the slot. Connect is kept short so a web
+// command waiting on the bus isn't starved by one unreachable-gateway attempt.
 static const uint32_t TCP_CONNECT_TIMEOUT_MS = 1500;
-static const uint32_t TCP_RESPONSE_TIMEOUT_MS = 1500;
 static const uint32_t TCP_SEND_TIMEOUT_MS = 1000;
+// Modbus TCP: reconnect only after this many reply timeouts in a row. A late
+// reply to an earlier request is recognised by its transaction id and
+// skipped, so one slow answer is no reason to drop the connection.
+static const uint8_t MBAP_TIMEOUTS_BEFORE_RECONNECT = 3;
+// On a clean close, how long to wait for the peer's own FIN.
+static const uint32_t TCP_CLOSE_LINGER_MS = 200;
 
 // Largest Modbus RTU frame (address + PDU + CRC)
 static const size_t RTU_MAX_FRAME = 256;
@@ -272,10 +278,24 @@ static bool socket_wait(int sock, bool for_write, uint32_t timeout_ms) {
 }
 
 void SmartgenHSC941::tcp_close_() {
-  if (this->sock_ >= 0) {
-    close(this->sock_);
-    this->sock_ = -1;
+  if (this->sock_ < 0)
+    return;
+  // Close cleanly: send our FIN, then read until the peer's (or a short
+  // timeout) so nothing unread turns the close into a reset. Some gateways
+  // only free a client slot on a close they see properly.
+  shutdown(this->sock_, SHUT_WR);
+  const uint32_t start = now_ms();
+  uint8_t scratch[64];
+  for (;;) {
+    const uint32_t elapsed = now_ms() - start;
+    if (elapsed >= TCP_CLOSE_LINGER_MS || !socket_wait(this->sock_, false, TCP_CLOSE_LINGER_MS - elapsed))
+      break;
+    if (recv(this->sock_, scratch, sizeof(scratch), 0) <= 0)
+      break;
   }
+  close(this->sock_);
+  this->sock_ = -1;
+  this->mbap_timeouts_ = 0;
 }
 
 void SmartgenHSC941::on_shutdown() {
@@ -283,11 +303,10 @@ void SmartgenHSC941::on_shutdown() {
     return;
   this->shutting_down_ = true;
   // Wait for a transaction in progress to finish; close regardless after that.
-  const bool locked = this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(BUS_MUTEX_TIMEOUT_MS)) == pdTRUE;
+  const bool locked = this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(this->bus_mutex_timeout_ms_())) == pdTRUE;
   if (this->sock_ >= 0) {
-    shutdown(this->sock_, SHUT_RDWR);  // sends FIN so the gateway frees the slot
-    this->tcp_close_();
-    vTaskDelay(pdMS_TO_TICKS(50));     // let the FIN leave before the restart
+    this->tcp_close_();             // sends FIN so the gateway frees the slot
+    vTaskDelay(pdMS_TO_TICKS(50));  // let the last ACK leave before the restart
   }
   if (locked)
     xSemaphoreGive(this->bus_mutex_);
@@ -431,7 +450,7 @@ bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
   this->txn_error_ = LINK_OK;
 
   // Acquire bus mutex — prevents poll/command collision across tasks
-  if (this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(BUS_MUTEX_TIMEOUT_MS)) != pdTRUE) {
+  if (this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(this->bus_mutex_timeout_ms_())) != pdTRUE) {
     ESP_LOGW(TAG, "Bus mutex timeout — another transaction in progress");
     return this->fail_(LINK_BUSY);
   }
@@ -465,7 +484,8 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
 
   const bool tcp = this->is_tcp_();
   const uint32_t timeout_ms =
-      timeout_override_ms ? timeout_override_ms : (tcp ? TCP_RESPONSE_TIMEOUT_MS : RESPONSE_TIMEOUT_MS);
+      tcp ? std::max(timeout_override_ms, this->tcp_response_timeout_ms_)
+          : (timeout_override_ms ? timeout_override_ms : RESPONSE_TIMEOUT_MS);
 
   if (tcp) {
     this->tcp_drain_();
@@ -575,7 +595,7 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
 bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
                                      uint8_t *response, size_t *resp_len,
                                      size_t expected_len, uint32_t timeout_override_ms) {
-  const uint32_t timeout_ms = timeout_override_ms ? timeout_override_ms : TCP_RESPONSE_TIMEOUT_MS;
+  const uint32_t timeout_ms = std::max(timeout_override_ms, this->tcp_response_timeout_ms_);
   // MBAP: transaction id (2), protocol id (2, always 0), length (2, counts the
   // unit id and the PDU), unit id (1). Our request already starts with the
   // unit id, so it follows the first six header bytes directly.
@@ -604,8 +624,10 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
     if (!this->tcp_recv_exact_(header, sizeof(header), start_time, timeout_ms)) {
       if (this->sock_ >= 0) {
         ESP_LOGW(TAG, "Modbus TCP response timeout");
-        // A silent peer may be a dead connection — start fresh next time.
-        this->tcp_close_();
+        // A peer that stays silent may be a dead connection — start fresh, but
+        // not after one slow reply (see MBAP_TIMEOUTS_BEFORE_RECONNECT).
+        if (++this->mbap_timeouts_ >= MBAP_TIMEOUTS_BEFORE_RECONNECT)
+          this->tcp_close_();
         this->txn_error_ = LINK_GATEWAY_SILENT;
       }
       return false;
@@ -650,6 +672,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
       return false;
     }
     *resp_len = frame_len;
+    this->mbap_timeouts_ = 0;  // the gateway answered
 
     if (response[1] & 0x80) {
       ESP_LOGW(TAG, "Modbus exception response: function=0x%02X, code=0x%02X", response[1], response[2]);

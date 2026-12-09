@@ -91,6 +91,8 @@ class SmartgenHSC941 : public PollingComponent {
   // A gateway with a small client table and no idle timeout otherwise keeps
   // the dead connection's slot, and after a few restarts refuses this device.
   void on_shutdown() override;
+  // How long to wait for a reply over TCP. Default 5 s; the host test shortens it.
+  void set_tcp_response_timeout(uint32_t ms) { this->tcp_response_timeout_ms_ = ms; }
   void update() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
 
@@ -394,6 +396,10 @@ class SmartgenHSC941 : public PollingComponent {
   std::string host_;
   uint16_t port_{502};
   volatile bool shutting_down_{false};  // no new connections once set
+  uint32_t tcp_response_timeout_ms_{5000};
+  uint8_t mbap_timeouts_{0};            // consecutive, guarded by bus_mutex_
+  // Long enough to outlast one transaction that runs into its reply timeout.
+  uint32_t bus_mutex_timeout_ms_() const { return this->is_tcp_() ? this->tcp_response_timeout_ms_ + 1000 : 2000; }
   int sock_{-1};                // guarded by bus_mutex_
   uint16_t transaction_id_{0};  // Modbus TCP transaction counter
   bool is_tcp_() const { return this->transport_ != TRANSPORT_UART; }

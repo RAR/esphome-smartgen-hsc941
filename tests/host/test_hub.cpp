@@ -12,7 +12,7 @@ static int fails = 0;
 int main(int argc, char **argv) {
   int port = atoi(argv[1]); bool rtu = argv[2][0] == 'r';
   SmartgenHSC941 hub; hub.set_host("127.0.0.1"); hub.set_port(port);
-  hub.set_transport(rtu ? TRANSPORT_RTU_OVER_TCP : TRANSPORT_TCP);
+  hub.set_transport(rtu ? TRANSPORT_RTU_OVER_TCP : TRANSPORT_TCP); hub.set_tcp_response_timeout(1500);
   sensor::Sensor va, rpm, hours, pa; binary_sensor::BinarySensor alarm, warn, automode;
   hub.set_gen_voltage_a_sensor(&va); hub.set_engine_speed_sensor(&rpm); hub.set_engine_total_hours_sensor(&hours);
   hub.set_phase_a_active_power_sensor(&pa);
@@ -62,7 +62,9 @@ int main(int argc, char **argv) {
   hub.write_coil(50, true);
   va.state = 0; hub.update(); hub.loop(); CHECK(va.state == 21);
   // 6: coil 51 makes the server go silent for one request -> timeout, then recovery
-  CHECK(!hub.write_coil(51, true)); CHECK(hub.sock_ < 0);
+  // Modbus TCP keeps the connection after one slow reply (a late one is told
+  // apart by its transaction id); RTU-over-TCP has no ids and starts fresh.
+  CHECK(!hub.write_coil(51, true)); CHECK(rtu ? hub.sock_ < 0 : hub.sock_ >= 0);
   CHECK(hub.write_coil(1, true));
   // 6a: gateway answers but its serial side is dead (exception 0x0B)
   CHECK(hub.write_coil(52, true)); hub.update(); hub.loop();
@@ -137,6 +139,15 @@ int main(int argc, char **argv) {
     CHECK(hub.write_coil(53, true));
     CHECK(hub.read_config_block(cfg)); CHECK(cfg[0x5A - 0x42] == 50);
     hub.update(); hub.loop(); CHECK(hub.has_fresh_data()); CHECK(va.state == 21); }
+  // 6g2: Modbus TCP reconnects only after three reply timeouts in a row
+  if (!rtu) {
+    CHECK(hub.write_coil(1, true)); CHECK(hub.sock_ >= 0);
+    CHECK(!hub.write_coil(51, true)); CHECK(hub.sock_ >= 0);
+    CHECK(hub.write_coil(1, true));  // an answer in between resets the count
+    CHECK(!hub.write_coil(51, true)); CHECK(!hub.write_coil(51, true)); CHECK(hub.sock_ >= 0);
+    CHECK(!hub.write_coil(51, true)); CHECK(hub.sock_ < 0);
+    CHECK(hub.write_coil(1, true));
+  }
   // 6h: shutdown closes the connection and opens no new one
   CHECK(hub.sock_ >= 0); hub.on_shutdown(); CHECK(hub.sock_ < 0);
   CHECK(!hub.write_coil(0, true)); CHECK(hub.sock_ < 0);
