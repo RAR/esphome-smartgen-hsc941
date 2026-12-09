@@ -143,6 +143,8 @@ smartgen_hsc941_web:
 | `port` | No | `8080` | TCP port for the web server |
 | `single_phase` | No | `false` | Hide Phase B/C columns for single-phase generators |
 | `pin_code` | No | `""` | 4-digit code for a **client-side UI lock** on engine controls (must be exactly 4 digits, or empty to disable). This is a convenience lock in the browser only — **not** authentication. Anyone with network access to the port can still issue commands via the REST API. |
+| `allow_settings_write` | No | `false` | Lets the dashboard change controller settings (see [Changing Controller Settings](#changing-controller-settings)). The API has no authentication, so with this on anyone who can reach the device can change them |
+| `settings_pin_code` | No | `""` | 4 to 8 digits, required for each change to a dangerous controller setting. Checked on the device. Must differ from `pin_code`; needs `allow_settings_write` |
 | `buzzer_pin` | No | — | GPIO pin for alarm buzzer (0–48) |
 | `language` | No | `en` | Dashboard UI language |
 | `tank_size` | No | `0` | Fuel tank capacity (0 = fuel tracking disabled) |
@@ -172,6 +174,8 @@ Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-re
 | `GET` | `/` | Dashboard HTML page |
 | `GET` | `/api/status` | Full JSON status (sensors + binary sensors + connection state; `link_error` gives the reason when offline) |
 | `POST` | `/api/command` | Send coil command. Body: `{"coil": N}` where N is 0,1,3,4,5,6,7 |
+| `GET` | `/api/config` | Read the controller's settings table (registers 0x0042–0x00E9, raw values). With `allow_settings_write` it also lists the writable settings as `rw: [[address, min, max, dangerous], …]` |
+| `POST` | `/api/config` | Change one setting. Body: `{"addr": N, "value": V}`, read address and raw register value, plus `"pin": "…"` for a dangerous setting. Answers 403 unless `allow_settings_write` is set |
 
 **Coil command values:**
 
@@ -217,6 +221,19 @@ Behaviour worth knowing:
 - **Every control button asks for confirmation** (the prompt closes itself after 15 s), then a toast reports whether the controller accepted the command. Start and the transfer buttons are only enabled in Manual mode.
 - **The Alarms list names each active shutdown and warning** straight from the controller's status coils, whether or not the matching binary sensor is configured in YAML.
 - **Readings change colour out of range** (amber, then red): voltage ±5 % / ±10 % and frequency ±1 Hz / ±3 Hz of nominal while running, load ≥85 % / >100 %, fuel <25 % / <10 %, coolant ≥95 °C / ≥105 °C, oil pressure <150 kPa / <100 kPa while running, battery <12.0 V / <11.5 V or >15.5 V (doubled on 24 V systems).
+
+### Changing Controller Settings
+
+With `allow_settings_write: true` the Controller tab shows a **Change** button beside the settings that can be edited. A change is one Modbus write (FC06) followed by a read-back, and the page shows the value the controller reports afterwards.
+
+- **What can be changed:** every setting whose register has been identified: the timers, electrical settings, shutdown and warning thresholds, battery thresholds, and aux input functions, delays and active states. Each value is checked against the range in the manual's Table 10, and settings with named choices get a dropdown.
+- **Dangerous settings (marked ⚠):** Rated Speed, the governor/PID gains, the aux output functions, crank disconnect, Voltage Input Mode, the idle settings and the sensor types can stop the set from running or protecting itself when wrong. They need `settings_pin_code`, which is asked for on every change and checked on the device; it is never sent to the browser, unlike `pin_code`. Without it they stay locked. Five wrong PINs lock them for five minutes.
+- **Never writable:** the controller address, the controller password, and registers that are not identified yet (among them the sensor calibration curves and the current-transformer settings).
+- **Only in standby:** the hub reads the engine state from the controller before every write and refuses unless it is Standby. The manual warns that changing settings on a running set can cause an alarm or a shutdown.
+- **Read-back decides:** over RS485 the controller has been seen to apply a write without acknowledging it, so the hub waits up to 3 s for the acknowledgement and then trusts only the read-back.
+- **Not yet known:** whether written values survive the controller losing power, and how writes behave once the controller's password is changed from the factory 1234. Tested against a simulated controller only.
+
+Registers are read at 0x004B–0x00E9 and written at 1000–1158 (write register = read address + 925).
 
 ### Smooth scrolling
 

@@ -26,11 +26,35 @@ CONF_MAINS_SENSOR_ID = "mains_sensor_id"
 CONF_FUEL_LEVEL_ID = "fuel_level_id"
 CONF_BUZZER_PIN = "buzzer_pin"
 CONF_PIN_CODE = "pin_code"
+CONF_ALLOW_SETTINGS_WRITE = "allow_settings_write"
+CONF_SETTINGS_PIN_CODE = "settings_pin_code"
 CONF_RELAY_IDS = [f"relay_{i}_id" for i in range(1, 9)]
 CONF_RELAY_NAMES = [f"relay_{i}_name" for i in range(1, 9)]
 
 smartgen_hsc941_web_ns = cg.esphome_ns.namespace("smartgen_hsc941_web")
 SmartgenHSC941Web = smartgen_hsc941_web_ns.class_("SmartgenHSC941Web", cg.Component)
+
+
+def _validate_settings_pin_code(value):
+    # Checked on the device for every change to a dangerous controller setting;
+    # never sent to the browser. Empty leaves those settings read-only.
+    value = cv.string(value)
+    if value == "":
+        return value
+    if not 4 <= len(value) <= 8 or not value.isdigit():
+        raise cv.Invalid("settings_pin_code must be 4 to 8 digits (or empty)")
+    return value
+
+
+def _validate_settings(config):
+    pin = config[CONF_SETTINGS_PIN_CODE]
+    if pin and not config[CONF_ALLOW_SETTINGS_WRITE]:
+        raise cv.Invalid("settings_pin_code needs allow_settings_write: true")
+    if pin and pin == config[CONF_PIN_CODE]:
+        raise cv.Invalid(
+            "settings_pin_code must differ from pin_code: pin_code is sent to the browser, so it protects nothing"
+        )
+    return config
 
 
 def _validate_pin_code(value):
@@ -72,6 +96,8 @@ schema = {
     cv.Optional(CONF_FUEL_LEVEL_ID): cv.use_id(Sensor),
     cv.Optional(CONF_BUZZER_PIN): cv.int_range(min=0, max=48),
     cv.Optional(CONF_PIN_CODE, default=""): _validate_pin_code,
+    cv.Optional(CONF_ALLOW_SETTINGS_WRITE, default=False): cv.boolean,
+    cv.Optional(CONF_SETTINGS_PIN_CODE, default=""): _validate_settings_pin_code,
     cv.Optional(CONF_AMBIENT_TEMP_ID): cv.use_id(Sensor),
     cv.Optional(CONF_AMBIENT_TEMP_NAME, default="Ambient Temp"): cv.string,
     cv.Optional(CONF_AMBIENT_HUMIDITY_ID): cv.use_id(Sensor),
@@ -83,7 +109,7 @@ for i in range(8):
     schema[cv.Optional(CONF_RELAY_IDS[i])] = cv.use_id(Switch)
     schema[cv.Optional(CONF_RELAY_NAMES[i], default=f"Relay {i + 1}")] = cv.string
 
-CONFIG_SCHEMA = cv.Schema(schema).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = cv.All(cv.Schema(schema).extend(cv.COMPONENT_SCHEMA), _validate_settings)
 
 
 async def to_code(config):
@@ -129,6 +155,10 @@ async def to_code(config):
 
     if config[CONF_PIN_CODE]:
         cg.add(var.set_pin_code(config[CONF_PIN_CODE]))
+    if config[CONF_ALLOW_SETTINGS_WRITE]:
+        cg.add(var.set_allow_settings_write(True))
+    if config[CONF_SETTINGS_PIN_CODE]:
+        cg.add(var.set_settings_pin_code(config[CONF_SETTINGS_PIN_CODE]))
 
     if CONF_AMBIENT_TEMP_ID in config:
         sens = await cg.get_variable(config[CONF_AMBIENT_TEMP_ID])

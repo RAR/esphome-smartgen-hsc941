@@ -29,6 +29,7 @@ static const char *const TAG = "smartgen_hsc941";
 static const uint8_t FC_READ_COILS = 0x01;
 static const uint8_t FC_READ_HOLDING_REGISTERS = 0x03;
 static const uint8_t FC_WRITE_SINGLE_COIL = 0x05;
+static const uint8_t FC_WRITE_SINGLE_REGISTER = 0x06;
 
 // Timing constants
 static const uint32_t RESPONSE_TIMEOUT_MS = 500;
@@ -277,7 +278,24 @@ void SmartgenHSC941::tcp_close_() {
   }
 }
 
+void SmartgenHSC941::on_shutdown() {
+  if (!this->is_tcp_())
+    return;
+  this->shutting_down_ = true;
+  // Wait for a transaction in progress to finish; close regardless after that.
+  const bool locked = this->bus_mutex_ && xSemaphoreTake(this->bus_mutex_, pdMS_TO_TICKS(BUS_MUTEX_TIMEOUT_MS)) == pdTRUE;
+  if (this->sock_ >= 0) {
+    shutdown(this->sock_, SHUT_RDWR);  // sends FIN so the gateway frees the slot
+    this->tcp_close_();
+    vTaskDelay(pdMS_TO_TICKS(50));     // let the FIN leave before the restart
+  }
+  if (locked)
+    xSemaphoreGive(this->bus_mutex_);
+}
+
 bool SmartgenHSC941::tcp_connect_() {
+  if (this->shutting_down_)
+    return this->fail_(LINK_GATEWAY_UNREACHABLE);
   if (this->sock_ >= 0)
     return true;
 
@@ -408,7 +426,7 @@ void SmartgenHSC941::tcp_drain_() {
 // ============================================================
 bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
                                         uint8_t *response, size_t *resp_len,
-                                        size_t expected_len) {
+                                        size_t expected_len, uint32_t timeout_ms) {
   *resp_len = 0;
   this->txn_error_ = LINK_OK;
 
@@ -420,9 +438,9 @@ bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
 
   bool success;
   if (this->transport_ == TRANSPORT_TCP) {
-    success = this->transact_mbap_(request, req_len, response, resp_len, expected_len);
+    success = this->transact_mbap_(request, req_len, response, resp_len, expected_len, timeout_ms);
   } else {
-    success = this->transact_rtu_(request, req_len, response, resp_len, expected_len);
+    success = this->transact_rtu_(request, req_len, response, resp_len, expected_len, timeout_ms);
   }
 
   if (this->bus_mutex_) xSemaphoreGive(this->bus_mutex_);
@@ -434,7 +452,7 @@ bool SmartgenHSC941::send_and_receive_(const uint8_t *request, size_t req_len,
 // ============================================================
 bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
                                     uint8_t *response, size_t *resp_len,
-                                    size_t expected_len) {
+                                    size_t expected_len, uint32_t timeout_override_ms) {
   uint8_t frame[RTU_MAX_FRAME];
   if (req_len + 2 > sizeof(frame) || expected_len + 2 > sizeof(frame) || expected_len < 3)
     return false;
@@ -446,7 +464,8 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
   frame[req_len + 1] = (crc >> 8) & 0xFF;  // CRC MSB
 
   const bool tcp = this->is_tcp_();
-  const uint32_t timeout_ms = tcp ? TCP_RESPONSE_TIMEOUT_MS : RESPONSE_TIMEOUT_MS;
+  const uint32_t timeout_ms =
+      timeout_override_ms ? timeout_override_ms : (tcp ? TCP_RESPONSE_TIMEOUT_MS : RESPONSE_TIMEOUT_MS);
 
   if (tcp) {
     this->tcp_drain_();
@@ -555,7 +574,8 @@ bool SmartgenHSC941::transact_rtu_(const uint8_t *request, size_t req_len,
 // ============================================================
 bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
                                      uint8_t *response, size_t *resp_len,
-                                     size_t expected_len) {
+                                     size_t expected_len, uint32_t timeout_override_ms) {
+  const uint32_t timeout_ms = timeout_override_ms ? timeout_override_ms : TCP_RESPONSE_TIMEOUT_MS;
   // MBAP: transaction id (2), protocol id (2, always 0), length (2, counts the
   // unit id and the PDU), unit id (1). Our request already starts with the
   // unit id, so it follows the first six header bytes directly.
@@ -581,7 +601,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
   const uint32_t start_time = now_ms();
   for (;;) {
     uint8_t header[7];
-    if (!this->tcp_recv_exact_(header, sizeof(header), start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+    if (!this->tcp_recv_exact_(header, sizeof(header), start_time, timeout_ms)) {
       if (this->sock_ >= 0) {
         ESP_LOGW(TAG, "Modbus TCP response timeout");
         // A silent peer may be a dead connection — start fresh next time.
@@ -610,7 +630,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
       size_t remaining = frame_len - 1;
       while (remaining > 0) {
         size_t chunk = std::min(remaining, sizeof(scratch));
-        if (!this->tcp_recv_exact_(scratch, chunk, start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+        if (!this->tcp_recv_exact_(scratch, chunk, start_time, timeout_ms)) {
           this->tcp_close_();
           return false;
         }
@@ -625,7 +645,7 @@ bool SmartgenHSC941::transact_mbap_(const uint8_t *request, size_t req_len,
     }
 
     response[0] = header[6];
-    if (!this->tcp_recv_exact_(response + 1, frame_len - 1, start_time, TCP_RESPONSE_TIMEOUT_MS)) {
+    if (!this->tcp_recv_exact_(response + 1, frame_len - 1, start_time, timeout_ms)) {
       this->tcp_close_();
       return false;
     }
@@ -805,6 +825,209 @@ bool SmartgenHSC941::read_config_block(uint16_t *data) {
   }
 
   return true;
+}
+
+// ============================================================
+//  Settings (parameter table) — read at 0x004B-0x00E9, written at 1000-1158
+// ============================================================
+// Only settings whose register is identified are writable: by the manual's
+// Table 10, SmartGen's PC software, and the values a live controller holds.
+// Limits are raw register values from Table 10; settings the manual shows
+// with one decimal are stored x10. `dangerous` marks the ones that can stop
+// the set from running or protecting itself when wrong (speed governing,
+// crank disconnect, output and sensor assignment); callers must ask for those
+// explicitly. Left out on purpose: controller address (0x9F), password
+// (0x94), and registers not yet identified (0x4F, 0x83-0x84, 0x8B-0x93,
+// 0xA0-0xAF, 0xB3-0xB7, 0xBC-0xCB, the sensor curves 0xCC-0xE9).
+static const SmartgenHSC941::ConfigRange CONFIG_RANGES[] = {
+    {0x4B, 0, 16, "Aux Input 4 Function", false},
+    {0x4C, 0, 200, "Aux Input 4 Delay", false},
+    {0x4D, 0, 15, "Aux Input 5 Function", false},
+    {0x4E, 0, 200, "Aux Input 5 Delay", false},
+    {0x50, 0, 300, "Choke Time", false},
+    {0x51, 0, 3600, "Start Delay", false},
+    {0x52, 0, 3600, "Stop Delay", false},
+    {0x53, 1, 10, "Start Attempts", false},
+    {0x54, 0, 300, "Pre-heating Time", false},
+    {0x55, 3, 60, "Cranking Time", false},
+    {0x56, 3, 60, "Crank Rest Time", false},
+    {0x57, 1, 60, "Safety On Delay", false},
+    {0x58, 0, 3600, "Start Idle Time", false},
+    {0x59, 0, 3600, "Warming Up Time", false},
+    {0x5A, 3, 3600, "Cooling Time", false},
+    {0x5B, 0, 3600, "Stop Idle Time", false},
+    {0x5C, 0, 120, "ETS Solenoid Hold", false},
+    {0x5D, 0, 120, "After Stop Time", false},
+    {0x5E, 0, 100, "Switch On Delay", false},
+    {0x5F, 1, 300, "Flywheel Teeth", false},
+    {0x60, 2, 32, "Generator Poles", false},
+    {0x61, 0, 200, "Gen Abnormal Delay", false},
+    {0x62, 30, 620, "Gen Over Voltage", false},
+    {0x63, 30, 620, "Gen Under Voltage", false},
+    {0x64, 0, 6000, "Under Speed", false},
+    {0x65, 0, 6000, "Over Speed", false},
+    {0x66, 0, 750, "Under Frequency", false},
+    {0x67, 0, 750, "Over Frequency", false},
+    {0x68, 0, 300, "High Water Temp Shutdown", false},
+    {0x69, 0, 1000, "Low Oil Pressure Shutdown", false},
+    {0x6A, 0, 1000, "Aux Sensor Shutdown", false},
+    {0x6B, 0, 200, "Speed Signal Delay", false},
+    {0x6C, 0, 6000, "Rated Speed", true},
+    {0x6D, 0, 1, "Aux Input 1 Active", false},
+    {0x6E, 0, 1, "Aux Input 2 Active", false},
+    {0x6F, 0, 1, "Aux Input 3 Active", false},
+    {0x70, 0, 1, "Aux Input 4 Active", false},
+    {0x71, 0, 1, "Aux Input 5 Active", false},
+    {0x72, 0, 300, "Charging Failure Voltage", false},
+    {0x73, 120, 400, "Battery Over Voltage", false},
+    {0x74, 40, 300, "Battery Under Voltage", false},
+    {0x75, 0, 90, "Starting Angle", true},
+    {0x76, 0, 90, "Crank Disconnect Angle", true},
+    {0x77, 1, 3000, "P Gain", true},
+    {0x78, 1, 3000, "I Gain", true},
+    {0x79, 1, 3000, "D Gain", true},
+    {0x7A, 1, 1000, "Overall Gain", true},
+    {0x7B, 1, 1000, "Gain Window", true},
+    {0x7C, 1000, 3000, "Window Gain", true},
+    {0x7D, 0, 1000, "Position Gain", true},
+    {0x7E, 0, 100, "Compensation Gain", true},
+    {0x7F, 0, 17, "Aux Output 1 Function", true},
+    {0x80, 0, 17, "Aux Output 2 Function", true},
+    {0x81, 0, 17, "Aux Output 3 Function", true},
+    {0x82, 0, 17, "Aux Output 4 Function", true},
+    {0x85, 0, 16, "Aux Input 1 Function", false},
+    {0x86, 0, 200, "Aux Input 1 Delay", false},
+    {0x87, 0, 16, "Aux Input 2 Function", false},
+    {0x88, 0, 200, "Aux Input 2 Delay", false},
+    {0x89, 0, 16, "Aux Input 3 Function", false},
+    {0x8A, 0, 200, "Aux Input 3 Delay", false},
+    {0x95, 0, 3, "Crank Disconnect Condition", true},
+    {0x96, 0, 3000, "Crank Disconnect Speed", true},
+    {0x97, 0, 300, "Crank Disconnect Frequency", true},
+    {0x98, 0, 400, "Crank Disconnect Oil Pressure", true},
+    {0x99, 0, 1, "High Temp Inhibit Shutdown", true},
+    {0x9A, 0, 1, "Low Oil Pressure Inhibit Shutdown", true},
+    {0x9B, 0, 3, "Voltage Input Mode", true},
+    {0x9C, 0, 6000, "Idling Speed", true},
+    {0x9D, 0, 6000, "Idle Slope", true},
+    {0x9E, 1, 1000, "Idle Gain", true},
+    {0xB0, 0, 12, "Water Temp Sensor Type", true},
+    {0xB1, 0, 12, "Oil Pressure Sensor Type", true},
+    {0xB2, 0, 3, "Aux Sensor Reuse", true},
+    {0xB8, 0, 300, "High Water Temp Warning", false},
+    {0xB9, 0, 1000, "Low Oil Pressure Warning", false},
+    {0xBA, 0, 1000, "Aux Sensor Warning", false},
+    {0xBB, 0, 16, "Aux Input 6 Function", false},
+};
+
+const SmartgenHSC941::ConfigRange *SmartgenHSC941::config_ranges(size_t *count) {
+  *count = sizeof(CONFIG_RANGES) / sizeof(CONFIG_RANGES[0]);
+  return CONFIG_RANGES;
+}
+
+const char *SmartgenHSC941::config_write_result_text(ConfigWriteResult result) {
+  switch (result) {
+    case CFG_WRITE_OK:
+      return "";
+    case CFG_WRITE_NOT_WRITABLE:
+      return "This setting cannot be changed from here";
+    case CFG_WRITE_OUT_OF_RANGE:
+      return "Value is outside the allowed range";
+    case CFG_WRITE_NO_LINK:
+      return "Controller did not answer";
+    case CFG_WRITE_NOT_STOPPED:
+      return "Stop the generator before changing settings";
+    case CFG_WRITE_NOT_APPLIED:
+      return "Controller did not take the new value";
+    case CFG_WRITE_UNVERIFIED:
+      return "Sent, but the value could not be read back";
+  }
+  return "";
+}
+
+SmartgenHSC941::ConfigWriteResult SmartgenHSC941::write_config_register(uint16_t address, uint16_t value,
+                                                                        ConfigWriteInfo *info, bool allow_dangerous) {
+  static const uint16_t CFG_TABLE_START = 0x004B;   // where the table is read
+  static const uint16_t CFG_WRITE_BASE = 1000;      // where the same table is written
+  static const uint16_t ENGINE_STATE_REG = 0x0022;  // 0 = Standby (protocol Table 14)
+  // Over RS485 the controller applied a write but sent no echo within a second
+  // (seen through a gateway, 2026-12-08), so the echo gets a long wait and the
+  // read-back, not the echo, decides the outcome.
+  static const uint32_t ECHO_TIMEOUT_MS = 3000;
+  static const int READ_BACK_TRIES = 3;
+  static const uint32_t READ_BACK_GAP_MS = 300;
+
+  ConfigWriteInfo local;
+  if (info == nullptr)
+    info = &local;
+  *info = ConfigWriteInfo{};
+
+  const ConfigRange *range = nullptr;
+  for (const auto &r : CONFIG_RANGES) {
+    if (r.address == address) {
+      range = &r;
+      break;
+    }
+  }
+  if (range == nullptr || (range->dangerous && !allow_dangerous))
+    return CFG_WRITE_NOT_WRITABLE;
+  if (value < range->min || value > range->max)
+    return CFG_WRITE_OUT_OF_RANGE;
+
+  // The manual says to change settings only in standby, or the set may alarm
+  // or shut down. Ask the controller itself rather than trust the last poll.
+  uint16_t state = 0xFFFF;
+  if (!this->read_holding_registers_(ENGINE_STATE_REG, 1, &state))
+    return CFG_WRITE_NO_LINK;
+  if (state != 0) {
+    ESP_LOGW(TAG, "%s not written: engine state is %s", range->name, engine_state_text(state));
+    return CFG_WRITE_NOT_STOPPED;
+  }
+
+  const uint16_t write_reg = CFG_WRITE_BASE + (address - CFG_TABLE_START);
+  vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+  if (!this->read_holding_registers_(write_reg, 1, &info->old_value))
+    return CFG_WRITE_NO_LINK;
+  info->read_back = info->old_value;
+  if (info->old_value == value)
+    return CFG_WRITE_OK;  // nothing to change
+
+  uint8_t request[6];
+  request[0] = this->address_;
+  request[1] = FC_WRITE_SINGLE_REGISTER;
+  request[2] = (write_reg >> 8) & 0xFF;
+  request[3] = write_reg & 0xFF;
+  request[4] = (value >> 8) & 0xFF;
+  request[5] = value & 0xFF;
+  uint8_t response[6];
+  size_t resp_len = 0;
+  vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+  info->echoed = this->send_and_receive_(request, sizeof(request), response, &resp_len, sizeof(response),
+                                         ECHO_TIMEOUT_MS) &&
+                 memcmp(request, response, sizeof(request)) == 0;
+  if (!info->echoed && this->txn_error_ == LINK_EXCEPTION) {
+    // The controller itself refused: nothing was written.
+    ESP_LOGW(TAG, "Setting 0x%04X (register %u): controller rejected the write", address, write_reg);
+    return CFG_WRITE_NOT_APPLIED;
+  }
+
+  bool read_ok = false;
+  for (int i = 0; i < READ_BACK_TRIES && !read_ok; i++) {
+    vTaskDelay(pdMS_TO_TICKS(i == 0 ? INTER_FRAME_DELAY_MS : READ_BACK_GAP_MS));
+    read_ok = this->read_holding_registers_(write_reg, 1, &info->read_back);
+  }
+  if (!read_ok) {
+    ESP_LOGW(TAG, "Setting 0x%04X (register %u) = %u sent, but it could not be read back", address, write_reg, value);
+    return CFG_WRITE_UNVERIFIED;
+  }
+  if (info->read_back != value) {
+    ESP_LOGW(TAG, "Setting 0x%04X (register %u): wrote %u, controller still has %u", address, write_reg, value,
+             info->read_back);
+    return CFG_WRITE_NOT_APPLIED;
+  }
+  ESP_LOGI(TAG, "%s (register %u): %u -> %u%s", range->name, write_reg, info->old_value, value,
+           info->echoed ? "" : " (no echo, confirmed by read-back)");
+  return CFG_WRITE_OK;
 }
 
 // ============================================================

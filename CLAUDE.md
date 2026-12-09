@@ -37,11 +37,13 @@ Four ESPHome components, all under `components/`:
 
 The hub reads 88 coils (addresses 0–87) and 59 holding registers (0x0007–0x0041) each update cycle (default 5s). After 5 consecutive failures it reports disconnected; `get_link_error()` says why (gateway unreachable vs. controller not answering). `is_online()` tolerates a few missed polls, `has_fresh_data()` does not — use the latter before acting on a reading.
 
+Settings: the parameter table is read at 0x004B–0x00E9 (`read_config_block()`) and written one register at a time with FC06 at 1000 + (address − 0x4B) by `write_config_register()`. That function is the only way in: it allows only the addresses in `CONFIG_RANGES` (confirmed registers, limits from the user manual's Table 10), refuses unless the controller reports Standby, and judges success by reading the register back, because over RS485 the echo can be missing. Never add a register to `CONFIG_RANGES` without confirming what it is (check that a live unit's value fits the manual's range and default); controller address (0x9F) and password (0x94) stay out. Entries flagged `dangerous` are written only when the caller passes `allow_dangerous`. The web component exposes it as `POST /api/config`, off unless `allow_settings_write: true`; dangerous entries also need `settings_pin_code`, checked in the handler on every request and never sent to the page.
+
 Transport is chosen in YAML: `tx_pin`/`rx_pin` (local RS485 UART; `rs485_hw_mode: true` on the P4 panel) **or** `host` (+ `port`, `protocol: tcp | rtu_over_tcp`). Request builders (`read_coils_`, `read_holding_registers_`, `write_coil`) work on unframed `[unit][function][data]` buffers; `transact_rtu_` (UART and RTU-over-TCP) and `transact_mbap_` (Modbus TCP) add and check the framing. All Modbus I/O runs on the poll task or the HTTP task under `bus_mutex_` — never on the main loop (use `queue_coil_write()` there).
 
 ### `smartgen_hsc941_web` — Web dashboard companion
 - **`__init__.py`** — Config schema with 20+ parameters (port, PIN, fuel tracking, relay IDs, sensors)
-- **`smartgen_hsc941_web.h/.cpp`** — Self-contained HTTP server on `esp_http_server`, serves a single-page dark-themed dashboard with live updates, REST API (`GET /api/status`, `POST /api/command`), NVS persistence, event log, relay thermostat, exercise scheduler
+- **`smartgen_hsc941_web.h/.cpp`** — Self-contained HTTP server on `esp_http_server`, serves a single-page dark-themed dashboard with live updates, REST API (`GET /api/status`, `POST /api/command`, `GET`/`POST /api/config`), NVS persistence, event log, relay thermostat, exercise scheduler
 
 ### `smartgen_hsc941_display` — LVGL touch UI (ESP32-P4 panel)
 - **`__init__.py`** — Config schema; registers the LVGL widgets/fonts the UI needs

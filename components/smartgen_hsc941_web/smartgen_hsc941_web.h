@@ -101,6 +101,10 @@ class SmartgenHSC941Web : public Component {
   void set_mains_sensor(binary_sensor::BinarySensor *s) { this->mains_sensor_ = s; }
   void set_buzzer_pin(int pin) { this->buzzer_pin_ = (int8_t)pin; }
   void set_pin_code(const std::string &code) { this->pin_code_ = code; }
+  // Lets the dashboard change controller settings (POST /api/config). Off by default.
+  void set_allow_settings_write(bool allow) { this->allow_settings_write_ = allow; }
+  // Needed for each change to a dangerous setting; checked here, never sent to the page.
+  void set_settings_pin_code(const std::string &code) { this->settings_pin_code_ = code; }
   void set_relay(uint8_t index, switch_::Switch *sw, const std::string &name) {
     if (index < MAX_RELAYS) {
       this->relays_[index].sw = sw;
@@ -133,6 +137,7 @@ class SmartgenHSC941Web : public Component {
   static esp_err_t handle_api_battery_history_(httpd_req_t *req);
   static esp_err_t handle_api_buzzer_post_(httpd_req_t *req);
   static esp_err_t handle_api_config_get_(httpd_req_t *req);
+  static esp_err_t handle_api_config_post_(httpd_req_t *req);
 
   // Accessor for the controller
   smartgen_hsc941::SmartgenHSC941 *get_controller() { return this->controller_; }
@@ -207,6 +212,10 @@ class SmartgenHSC941Web : public Component {
   bool buzzer_active_{false};
   bool buzzer_silenced_{false};
   std::string pin_code_;
+  bool allow_settings_write_{false};
+  std::string settings_pin_code_;
+  uint8_t settings_pin_failures_{0};      // HTTP task only
+  int64_t settings_pin_locked_until_us_{0};
   std::array<RelayInfo, MAX_RELAYS> relays_{};
 
   // ── Exercise schedule ──

@@ -1,6 +1,7 @@
 #include "smartgen_hsc941_web.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
+#include <esp_timer.h>
 #include <cstring>
 #include <ctime>
 #include <sys/stat.h>
@@ -265,6 +266,10 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .modal{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:24px;max-width:360px;width:90%;text-align:center}
 .modal h3{font-size:1rem;margin-bottom:6px}.modal p{font-size:.8rem;color:var(--dim);margin-bottom:16px}
 .modal-btns{display:flex;gap:8px;justify-content:center}
+.modal-pin{margin:-4px 0 16px;display:flex;gap:10px;align-items:center;justify-content:center;font-size:.78rem;font-weight:600}
+.modal-pin[hidden]{display:none}
+.modal-pin input{width:120px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font:inherit;font-size:1rem;letter-spacing:.2em;text-align:center;padding:7px 8px;outline:none}
+.modal-pin input:focus{border-color:var(--blue)}
 .modal-btns button{padding:8px 24px;border-radius:6px;font-size:.78rem;font-weight:600;cursor:pointer;border:none;transition:all .15s}
 .modal-btns .m-cancel{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 .modal-btns .m-confirm{background:var(--blue);color:#fff}
@@ -447,6 +452,17 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .cfg-raw-tbl .rr-hex{color:var(--cyan);width:50px;text-align:right}
 .cfg-raw-tbl .rr-dec{text-align:right;width:50px}
 .cfg-lbl{color:var(--dim);font-size:.62rem;font-weight:400;margin-left:4px}
+.cfg-tbl .cfg-act{text-align:right;white-space:nowrap;width:132px;padding:2px 0 2px 8px}
+.cfg-btn{background:none;border:1px solid var(--border);border-radius:5px;color:var(--text);font:inherit;font-size:.66rem;font-weight:600;padding:3px 10px;min-height:24px;cursor:pointer;margin-left:4px}
+.cfg-btn:hover,.cfg-btn:focus-visible{border-color:var(--blue)}
+.cfg-btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.cfg-btn:disabled{opacity:.4;cursor:not-allowed}
+.cfg-in{background:var(--surface);border:1px solid var(--blue);border-radius:5px;color:var(--text);font:inherit;font-weight:700;font-variant-numeric:tabular-nums;text-align:right;width:84px;padding:5px 7px;outline:none}
+.cfg-sel{width:auto;max-width:230px;text-align:left;font-weight:600}
+.cfg-warn{color:var(--orange);font-size:.7rem;margin-left:4px;cursor:help}
+.cfg-locked{color:var(--dim);font-size:.62rem;padding-right:10px}
+.cfg-rng{display:block;color:var(--dim);font-size:.6rem;font-weight:400;margin-top:2px}
+.cfg-tbl tr.editing td{background:var(--surface)}
 
 [data-theme="light"] .ann-active.sd{color:#b91c1c}
 [data-theme="light"] .ann-active.w{color:#92400e}
@@ -780,7 +796,7 @@ html{scrollbar-color:var(--faint) var(--bg)}
    </div>
   </div>
   <div class="card-body" id="cfgBody">
-   <p class="cfg-hint">Click <b>Read from Controller</b> to fetch the HSC941 parameter block over Modbus.  These values are read-only&mdash;parameters can only be changed via the controller front panel or USB PC software.</p>
+   <p class="cfg-hint" id="cfgHint">Click <b>Read from Controller</b> to fetch the HSC941 parameter block over Modbus.</p>
    <div id="cfgContent"></div>
   </div>
  </div>
@@ -869,6 +885,7 @@ html{scrollbar-color:var(--faint) var(--bg)}
  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalMsg">
   <h3 id="modalTitle">Confirm</h3>
   <p id="modalMsg">Are you sure?</p>
+  <div class="modal-pin" id="modalPinRow" hidden><label for="modalPin">Settings PIN</label><input id="modalPin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></div>
   <div class="modal-btns">
    <button class="m-cancel" id="modalCancel" onclick="closeModal()">Cancel</button>
    <button class="m-confirm" id="modalOk" onclick="modalConfirm()">Confirm</button>
@@ -1309,15 +1326,21 @@ function askConfirm(o){
  const ok=document.getElementById('modalOk');
  ok.className=o.danger?'m-danger':'m-confirm';
  ok.textContent=o.ok;
+ const pr=document.getElementById('modalPinRow'),pi=document.getElementById('modalPin');
+ pr.hidden=!o.secret;pi.value='';
  document.getElementById('confirmModal').classList.add('show');
- document.getElementById('modalCancel').focus();
+ if(o.secret)pi.focus();else document.getElementById('modalCancel').focus();
 }
 function closeModal(){
  document.getElementById('confirmModal').classList.remove('show');modalRun=null;
  if(modalOpener&&modalOpener.focus&&document.contains(modalOpener))modalOpener.focus();
  modalOpener=null;
 }
-function modalConfirm(){const run=modalRun;closeModal();if(run)run();}
+function modalConfirm(){
+ const pr=document.getElementById('modalPinRow'),pi=document.getElementById('modalPin'),secret=pr.hidden?null:pi.value.trim();
+ if(secret!==null&&!/^[0-9]{4,8}$/.test(secret)){pi.focus();return;}
+ const run=modalRun;closeModal();pi.value='';if(run)run(secret);
+}
 document.getElementById('confirmModal').addEventListener('mousedown',function(e){if(e.target===this)closeModal();});
 // Escape closes the open dialog; Tab stays inside it; Enter submits the PIN.
 document.addEventListener('keydown',function(e){
@@ -1326,6 +1349,7 @@ document.addEventListener('keydown',function(e){
  if(!box){if(e.key==='Escape')closeFab();return;}
  if(e.key==='Escape'){e.preventDefault();if(box===pin)closePinModal();else closeModal();return;}
  if(e.key==='Enter'&&box===pin&&e.target.tagName==='INPUT'){e.preventDefault();pinOk();return;}
+ if(e.key==='Enter'&&box===cm&&e.target.id==='modalPin'){e.preventDefault();modalConfirm();return;}
  if(e.key!=='Tab')return;
  const f=box.querySelectorAll('button,input');if(!f.length)return;
  const first=f[0],last=f[f.length-1];
@@ -1823,20 +1847,23 @@ const CFG_MAP=[
  {a:0x4D,n:'Aux Input 5 Function',u:'',s:1,g:'Aux I/O'},
  {a:0x4E,n:'Aux Input 5 Delay',u:'s',s:10,g:'Aux I/O'},
  // Timing (params 1-15)
- {a:0x50,n:'Start Delay',u:'s',s:10,g:'Timing'},
- {a:0x51,n:'Stop Delay',u:'s',s:10,g:'Timing'},
- {a:0x52,n:'Start Attempts',u:'',s:1,g:'Timing'},
- {a:0x53,n:'Preheat Time',u:'s',s:10,g:'Timing'},
- {a:0x54,n:'Choke Time',u:'s',s:10,g:'Timing'},
- {a:0x55,n:'Cranking Time',u:'s',s:10,g:'Timing'},
- {a:0x56,n:'Crank Rest Time',u:'s',s:10,g:'Timing'},
- {a:0x57,n:'Safety On Delay',u:'s',s:10,g:'Timing'},
- {a:0x58,n:'Start Idle Time',u:'s',s:10,g:'Timing'},
- {a:0x59,n:'Warm-up Time',u:'s',s:10,g:'Timing'},
- {a:0x5A,n:'Cooling Time',u:'s',s:10,g:'Timing'},
- {a:0x5B,n:'Stop Idle Time',u:'s',s:10,g:'Timing'},
- {a:0x5C,n:'ETS Hold Time',u:'s',s:10,g:'Timing'},
- {a:0x5D,n:'After Stop Time',u:'s',s:10,g:'Timing'},
+ // 0x51 confirmed on the controller's panel (2026-12-09). 0x50 is Choke Time
+ // according to SmartGen's PC software (its timer page); not yet checked on
+ // the panel. Timers are whole seconds; only Switch On Delay is x0.1.
+ {a:0x50,n:'Choke Time',u:'s',s:1,g:'Timing'},
+ {a:0x51,n:'Start Delay',u:'s',s:1,g:'Timing'},
+ {a:0x52,n:'Stop Delay',u:'s',s:1,g:'Timing'},
+ {a:0x53,n:'Start Attempts',u:'',s:1,g:'Timing'},
+ {a:0x54,n:'Preheat Time',u:'s',s:1,g:'Timing'},
+ {a:0x55,n:'Cranking Time',u:'s',s:1,g:'Timing'},
+ {a:0x56,n:'Crank Rest Time',u:'s',s:1,g:'Timing'},
+ {a:0x57,n:'Safety On Delay',u:'s',s:1,g:'Timing'},
+ {a:0x58,n:'Start Idle Time',u:'s',s:1,g:'Timing'},
+ {a:0x59,n:'Warm-up Time',u:'s',s:1,g:'Timing'},
+ {a:0x5A,n:'Cooling Time',u:'s',s:1,g:'Timing'},
+ {a:0x5B,n:'Stop Idle Time',u:'s',s:1,g:'Timing'},
+ {a:0x5C,n:'ETS Hold Time',u:'s',s:1,g:'Timing'},
+ {a:0x5D,n:'After Stop Time',u:'s',s:1,g:'Timing'},
  {a:0x5E,n:'Switch On Delay',u:'s',s:10,g:'Timing'},
  // Electrical (params 16-18)
  {a:0x5F,n:'Flywheel Teeth',u:'',s:1,g:'Electrical'},
@@ -1901,12 +1928,13 @@ const CFG_MAP=[
  {a:0x90,n:'Reserved (0x90)',u:'',s:1,g:'Aux I/O'},
  {a:0x91,n:'Reserved (0x91)',u:'',s:1,g:'Aux I/O'},
  // Crank Disconnect (params 51-56)
- {a:0x95,n:'Crank Disc. Voltage',u:'V',s:1,g:'Crank Disconnect'},
- {a:0x96,n:'Crank Disc. Frequency',u:'Hz',s:10,g:'Crank Disconnect'},
- {a:0x97,n:'Crank Disc. Oil Press.',u:'kPa',s:1,g:'Crank Disconnect'},
- {a:0x98,n:'Crank Disc. Speed',u:'RPM',s:1,g:'Crank Disconnect'},
- {a:0x99,n:'Crank Disc. Param 55',u:'',s:1,g:'Crank Disconnect'},
- {a:0x9A,n:'Crank Disc. Param 56',u:'',s:1,g:'Crank Disconnect'},
+ // Manual order (params 51-56); matches the values a live unit holds (1, 360, 14.0, 200, 0, 0)
+ {a:0x95,n:'Crank Disc. Condition',u:'',s:1,g:'Crank Disconnect'},
+ {a:0x96,n:'Crank Disc. Speed',u:'RPM',s:1,g:'Crank Disconnect'},
+ {a:0x97,n:'Crank Disc. Frequency',u:'Hz',s:10,g:'Crank Disconnect'},
+ {a:0x98,n:'Crank Disc. Oil Press.',u:'kPa',s:1,g:'Crank Disconnect'},
+ {a:0x99,n:'High Temp Shutdown',u:'',s:1,g:'Crank Disconnect'},
+ {a:0x9A,n:'Low Oil Press. Shutdown',u:'',s:1,g:'Crank Disconnect'},
  // Misc (params 57-61)
  {a:0x9B,n:'Voltage Input Mode',u:'',s:1,g:'Misc'},
  {a:0x9C,n:'Idling Speed',u:'RPM',s:1,g:'Misc'},
@@ -1932,35 +1960,37 @@ const CFG_MAP=[
  {a:0xBD,n:'Full-load Current',u:'A',s:1,g:'Electrical'},
  {a:0xBE,n:'Over Current',u:'%',s:1,g:'Protection'},
  // Sensor calibration curves
- {a:0xCD,n:'Water Temp R1',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xCE,n:'Water Temp R2',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xCF,n:'Water Temp R3',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD0,n:'Water Temp R4',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD1,n:'Water Temp R5',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD2,n:'Water Temp R6',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD3,n:'Water Temp R7',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD4,n:'Water Temp R8',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD5,n:'Water Temp T1',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xD6,n:'Water Temp T2',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xD7,n:'Water Temp T3',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xD8,n:'Water Temp T4',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xD9,n:'Water Temp T5',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xDA,n:'Water Temp T6',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xDB,n:'Water Temp T7',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xDC,n:'Water Temp T8',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
- {a:0xDD,n:'Oil Press. R1',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xDE,n:'Oil Press. R2',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xDF,n:'Oil Press. R3',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE0,n:'Oil Press. R4',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE1,n:'Oil Press. R5',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE2,n:'Oil Press. R6',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE3,n:'Oil Press. R7',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE4,n:'Oil Press. R8',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE5,n:'Oil Press. P1',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE6,n:'Oil Press. P2',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE7,n:'Oil Press. P3',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE8,n:'Oil Press. P4',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
- {a:0xE9,n:'Oil Press. P5',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ // Layout inferred from a live unit's values (resistances rising, temperatures falling); not confirmed
+ {a:0xCC,n:'Water Temp R1',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xCD,n:'Water Temp R2',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xCE,n:'Water Temp R3',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xCF,n:'Water Temp R4',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xD0,n:'Water Temp R5',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xD1,n:'Water Temp R6',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xD2,n:'Water Temp R7',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xD3,n:'Water Temp R8',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ {a:0xD4,n:'Water Temp T1',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xD5,n:'Water Temp T2',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xD6,n:'Water Temp T3',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xD7,n:'Water Temp T4',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xD8,n:'Water Temp T5',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xD9,n:'Water Temp T6',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xDA,n:'Water Temp T7',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xDB,n:'Water Temp T8',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
+ {a:0xDC,n:'Oil Press. R1',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xDD,n:'Oil Press. R2',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xDE,n:'Oil Press. R3',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xDF,n:'Oil Press. R4',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE0,n:'Oil Press. R5',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE1,n:'Oil Press. R6',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE2,n:'Oil Press. R7',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE3,n:'Oil Press. R8',u:'\u2126',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE4,n:'Oil Press. P1',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE5,n:'Oil Press. P2',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE6,n:'Oil Press. P3',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE7,n:'Oil Press. P4',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE8,n:'Oil Press. P5',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
+ {a:0xE9,n:'Oil Press. P6',u:'kPa',s:1,g:'Calibration: Oil Pressure'},
 ];
 /* Lookup labels from HSC941 User Manual (Tables 11-13) */
 const LBL_AUX_OUT={0:'Not Used',1:'Common Alarm',2:'ETS Solenoid',3:'Idle Control',4:'Preheat',5:'Gen Close',6:'Excitation',7:'Gen Open',8:'Speed Up',9:'Speed Down',10:'Running Output',11:'Fuel Pump',12:'High-speed',13:'Auto Mode',14:'Fuel Relay',15:'Choke On',16:'Cooling Fan',17:'Reserved'};
@@ -1977,7 +2007,7 @@ const CFG_LBL={};
 [0x8B,0x8E,0x91].forEach(a=>CFG_LBL[a]=LBL_ACT);
 [0x6D,0x6E,0x6F,0x70,0x71].forEach(a=>CFG_LBL[a]=LBL_ACT);
 CFG_LBL[0xB0]=LBL_SNSR;CFG_LBL[0xB1]=LBL_SNSR;CFG_LBL[0xB2]=LBL_AUX_REUSE;CFG_LBL[0xB3]=LBL_SNSR;
-CFG_LBL[0xB4]=LBL_INHIBIT;[0xB5,0xB6,0xB7].forEach(a=>CFG_LBL[a]=LBL_SNSR_OPEN);
+CFG_LBL[0xB4]=LBL_INHIBIT;CFG_LBL[0x99]=LBL_INHIBIT;CFG_LBL[0x9A]=LBL_INHIBIT;[0xB5,0xB6,0xB7].forEach(a=>CFG_LBL[a]=LBL_SNSR_OPEN);
 
 let cfgData=null;
 function loadCfg(){
@@ -1994,8 +2024,50 @@ function cfgVal(raw,scale){
  if(scale>1)return(raw/scale).toFixed(scale===10?1:2);
  return String(raw);
 }
+const CFG_HINT_RO='These values are read-only here. To change the confirmed settings from this page, set allow_settings_write: true on the web component; the rest are changed on the controller\u2019s front panel or with the PC software.';
+const CFG_HINT_RW='Settings with a Change button can be edited here while the generator is stopped. Each change is written to the controller and read back. The rest are changed on the controller\u2019s front panel or with the PC software.';
+const CFG_HINT_PIN=' Settings marked \u26a0 can stop the generator from running or protecting itself if set wrong, and ask for the settings PIN.';
+const CFG_HINT_NOPIN=' Settings marked \u26a0 can stop the generator from running or protecting itself if set wrong; they stay locked until settings_pin_code is set on the web component.';
+function cfgRw(addr){if(!cfgData||!cfgData.writable||!cfgData.rw)return null;return cfgData.rw.find(r=>r[0]===addr)||null;}
+function cfgFmt(raw,p){const lk=CFG_LBL[p.a];if(lk&&lk[raw]!=null)return lk[raw];return cfgVal(raw,p.s)+(p.u?' '+p.u:'');}
+function cfgEdit(addr){
+ renderCfg(cfgData);
+ const p=CFG_MAP.find(x=>x.a===addr),rw=cfgRw(addr),tr=document.getElementById('cfgRow'+addr);
+ if(!p||!rw||!tr)return;
+ const raw=cfgData.data[addr-cfgData.start],step=p.s>1?(1/p.s):1;
+ tr.classList.add('editing');
+ const lk=CFG_LBL[addr];
+ if(lk){let o='';for(let v=rw[1];v<=rw[2];v++)o+='<option value="'+v+'"'+(v===raw?' selected':'')+'>'+(lk[v]!=null?lk[v]:'Option '+v)+' ('+v+')</option>';
+  tr.querySelector('.cfg-val').innerHTML='<select class="cfg-in cfg-sel" id="cfgIn" aria-label="'+p.n+'">'+o+'</select>';}
+ else tr.querySelector('.cfg-val').innerHTML='<input class="cfg-in" id="cfgIn" type="number" inputmode="decimal" min="'+(rw[1]/p.s)+'" max="'+(rw[2]/p.s)+'" step="'+step+'" value="'+cfgVal(raw,p.s)+'" aria-label="'+p.n+'">'+(p.u?'<span class="cfg-unit"> '+p.u+'</span>':'')+'<span class="cfg-rng">'+cfgVal(rw[1],p.s)+'\u2013'+cfgFmt(rw[2],p)+'</span>';
+ tr.querySelector('.cfg-act').innerHTML='<button class="cfg-btn" onclick="renderCfg(cfgData)">Cancel</button><button class="cfg-btn pri" onclick="cfgSave('+addr+')">Save</button>';
+ const inp=document.getElementById('cfgIn');inp.focus();if(inp.select)inp.select();
+ inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();cfgSave(addr);}else if(e.key==='Escape'){e.preventDefault();renderCfg(cfgData);}});
+}
+function cfgSave(addr){
+ const p=CFG_MAP.find(x=>x.a===addr),rw=cfgRw(addr),inp=document.getElementById('cfgIn');
+ if(!p||!rw||!inp)return;
+ const v=parseFloat(inp.value),raw=Math.round(v*p.s),old=cfgData.data[addr-cfgData.start];
+ if(inp.value.trim()===''||isNaN(v)||Math.abs(v*p.s-raw)>1e-6||raw<rw[1]||raw>rw[2]){
+  toast(p.n+' must be between '+cfgVal(rw[1],p.s)+' and '+cfgFmt(rw[2],p)+(p.s>1?'':', whole numbers only'),'err');inp.focus();return;}
+ if(raw===old){renderCfg(cfgData);return;}
+ askConfirm({title:'Change '+p.n+'?',msg:cfgFmt(old,p)+' \u2192 '+cfgFmt(raw,p)+'. The controller starts using the new value straight away.'+(rw[3]?' A wrong value here can stop the generator from running or protecting itself.':''),ok:'Change setting',pin:true,danger:!!rw[3],secret:!!rw[3],run:(pin)=>cfgWrite(addr,raw,pin)});
+}
+function cfgWrite(addr,raw,pin){
+ const p=CFG_MAP.find(x=>x.a===addr),st=document.getElementById('cfgStatus');
+ st.textContent='Writing\u2026';st.className='cfg-status loading';
+ document.querySelectorAll('.cfg-btn').forEach(b=>b.disabled=true);
+ fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pin?{addr:addr,value:raw,pin:pin}:{addr:addr,value:raw})})
+ .then(r=>r.json()).then(d=>{
+  if(d.value!=null)cfgData.data[addr-cfgData.start]=d.value;
+  renderCfg(cfgData);
+  if(d.ok){st.textContent='OK';st.className='cfg-status ok';toast(p.n+' is now '+cfgFmt(d.value,p),'ok');}
+  else{st.textContent='Not changed';st.className='cfg-status err';toast(p.n+' was not changed: '+(d.error||'unknown error'),'err');}
+ }).catch(()=>{renderCfg(cfgData);st.textContent='Error';st.className='cfg-status err';toast(p.n+': no answer from this device. Read the settings again to see whether it changed.','err');});
+}
 function renderCfg(d){
  const start=d.start,data=d.data;
+ const hint=document.getElementById('cfgHint');if(hint)hint.textContent=d.writable?CFG_HINT_RW+(d.danger?CFG_HINT_PIN:CFG_HINT_NOPIN):CFG_HINT_RO;
  // Build grouped parameter display
  const groups={};
  CFG_MAP.forEach(p=>{
@@ -2009,10 +2081,13 @@ function renderCfg(d){
   h+='<div class="cfg-grp"><div class="cfg-grp-hd">'+g+'</div><table class="cfg-tbl">';
   groups[g].forEach(r=>{
    const lk=CFG_LBL[r.addr],lb=lk&&lk[r.raw]!=null?lk[r.raw]:null;
-   h+='<tr><td class="cfg-name">'+r.name+'</td><td class="cfg-val">';
+   const rw=cfgRw(r.addr);
+   h+='<tr id="cfgRow'+r.addr+'"><td class="cfg-name">'+r.name+(rw&&rw[3]?' <span class="cfg-warn" title="Can stop the generator from running or protecting itself if set wrong">\u26a0</span>':'')+'</td><td class="cfg-val">';
    if(lb!=null)h+=lb+'<span class="cfg-lbl">('+r.raw+')</span>';
    else{h+=r.val;if(r.unit)h+='<span class="cfg-unit"> '+r.unit+'</span>';}
-   h+='</td><td class="cfg-reg">0x'+r.addr.toString(16).toUpperCase().padStart(4,'0')+'</td></tr>';
+   h+='</td><td class="cfg-reg">0x'+r.addr.toString(16).toUpperCase().padStart(4,'0')+'</td>';
+   if(d.writable)h+='<td class="cfg-act">'+(rw&&(!rw[3]||d.danger)?'<button class="cfg-btn" onclick="cfgEdit('+r.addr+')" aria-label="Change '+r.name+'">Change</button>':(rw?'<span class="cfg-locked">Locked</span>':''))+'</td>';
+   h+='</tr>';
   });
   h+='</table></div>';
  }
@@ -3216,7 +3291,7 @@ void SmartgenHSC941Web::start_server_() {
   config.server_port = this->port_;
   config.ctrl_port = this->port_ + 32768;  // control port offset
   config.stack_size = 8192;
-  config.max_uri_handlers = 20;
+  config.max_uri_handlers = 24;
   config.max_open_sockets = 4;
   config.lru_purge_enable = true;
 
@@ -3387,6 +3462,15 @@ void SmartgenHSC941Web::start_server_() {
       .user_ctx = this,
   };
   httpd_register_uri_handler(this->server_, &config_get_uri);
+
+  // Change one controller setting (refused unless allow_settings_write is set)
+  httpd_uri_t config_post_uri = {
+      .uri = "/api/config",
+      .method = HTTP_POST,
+      .handler = SmartgenHSC941Web::handle_api_config_post_,
+      .user_ctx = this,
+  };
+  httpd_register_uri_handler(this->server_, &config_post_uri);
 }
 
 void SmartgenHSC941Web::stop_server_() {
@@ -4529,7 +4613,7 @@ esp_err_t SmartgenHSC941Web::handle_api_config_get_(httpd_req_t *req) {
 
   // Build JSON: {"ok":true,"start":66,"count":168,"data":[v0,v1,...]}
   std::string json;
-  json.reserve(1200);
+  json.reserve(2600);
   json += "{\"ok\":";
   json += ok ? "true" : "false";
   if (ok) {
@@ -4546,12 +4630,157 @@ esp_err_t SmartgenHSC941Web::handle_api_config_get_(httpd_req_t *req) {
       json += std::to_string(data[i]);
     }
     json += ']';
+    // Which settings POST /api/config accepts, as [address, min, max,
+    // dangerous] in raw register units. Sent only when writing is enabled.
+    // "danger" says whether a settings PIN is configured at all.
+    json += ",\"writable\":";
+    json += self->allow_settings_write_ ? "true" : "false";
+    json += ",\"danger\":";
+    json += self->settings_pin_code_.empty() ? "false" : "true";
+    if (self->allow_settings_write_) {
+      size_t n = 0;
+      const auto *ranges = smartgen_hsc941::SmartgenHSC941::config_ranges(&n);
+      json += ",\"rw\":[";
+      for (size_t i = 0; i < n; i++) {
+        char item[32];
+        snprintf(item, sizeof(item), "%s[%u,%u,%u,%u]", i ? "," : "", ranges[i].address, ranges[i].min, ranges[i].max,
+                 ranges[i].dangerous ? 1 : 0);
+        json += item;
+      }
+      json += ']';
+    }
   }
   json += '}';
 
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
   return httpd_resp_send(req, json.c_str(), json.size());
+}
+
+// ============================================================
+//  POST /api/config — change one controller setting
+//  Body: {"addr":<read address>,"value":<raw register value>}
+// ============================================================
+esp_err_t SmartgenHSC941Web::handle_api_config_post_(httpd_req_t *req) {
+  using Hub = smartgen_hsc941::SmartgenHSC941;
+  auto *self = static_cast<SmartgenHSC941Web *>(req->user_ctx);
+  if (!self || !self->controller_) {
+    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not available");
+    return ESP_FAIL;
+  }
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+  if (!self->allow_settings_write_) {
+    httpd_resp_set_status(req, "403 Forbidden");
+    const char *err = R"({"ok":false,"error":"Changing settings is turned off on this device"})";
+    return httpd_resp_send(req, err, strlen(err));
+  }
+
+  int content_len = req->content_len;
+  char body[129];
+  if (content_len <= 0 || content_len >= (int) sizeof(body)) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request body");
+    return ESP_FAIL;
+  }
+  int received = httpd_req_recv(req, body, content_len);
+  if (received <= 0) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Failed to read body");
+    return ESP_FAIL;
+  }
+  body[received] = '\0';
+
+  // Both fields must be plain non-negative integers that fit a register.
+  long fields[2];
+  const char *const keys[2] = {"\"addr\"", "\"value\""};
+  for (int i = 0; i < 2; i++) {
+    const char *key = strstr(body, keys[i]);
+    const char *colon = key ? strchr(key, ':') : nullptr;
+    char *end = nullptr;
+    fields[i] = colon ? strtol(colon + 1, &end, 10) : -1;
+    if (!colon || end == colon + 1 || fields[i] < 0 || fields[i] > 0xFFFF || (*end != ',' && *end != '}' && *end != ' ')) {
+      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Need integer 'addr' and 'value'");
+      return ESP_FAIL;
+    }
+  }
+  const uint16_t addr = (uint16_t) fields[0];
+  const uint16_t value = (uint16_t) fields[1];
+
+  const char *name = "Setting";
+  bool dangerous = false;
+  size_t n = 0;
+  const auto *ranges = Hub::config_ranges(&n);
+  for (size_t i = 0; i < n; i++) {
+    if (ranges[i].address == addr) {
+      name = ranges[i].name;
+      dangerous = ranges[i].dangerous;
+    }
+  }
+
+  // Dangerous settings need the settings PIN with every request. It is
+  // checked here (the page never receives it), and repeated wrong guesses
+  // lock these settings for a while.
+  if (dangerous) {
+    static const uint8_t MAX_PIN_FAILURES = 5;
+    static const int64_t PIN_LOCKOUT_US = 5LL * 60 * 1000000;
+    const char *err = nullptr;
+    const int64_t now_us = esp_timer_get_time();
+    if (self->settings_pin_code_.empty()) {
+      err = "No settings PIN is configured on this device";
+    } else if (now_us < self->settings_pin_locked_until_us_) {
+      err = "Too many wrong PINs. Try again in a few minutes";
+    } else {
+      char pin[10] = "";
+      const char *key = strstr(body, "\"pin\"");
+      const char *q = key ? strchr(key + 5, '"') : nullptr;
+      if (q) {
+        size_t len = 0;
+        for (q++; *q >= '0' && *q <= '9' && len < sizeof(pin) - 1; q++)
+          pin[len++] = *q;
+        pin[len] = '\0';
+        if (*q != '"')
+          pin[0] = '\0';
+      }
+      if (self->settings_pin_code_ != pin) {
+        err = "Wrong settings PIN";
+        if (++self->settings_pin_failures_ >= MAX_PIN_FAILURES) {
+          self->settings_pin_failures_ = 0;
+          self->settings_pin_locked_until_us_ = now_us + PIN_LOCKOUT_US;
+          self->log_event("Settings PIN: too many wrong attempts, locked for 5 minutes");
+        }
+      } else {
+        self->settings_pin_failures_ = 0;
+      }
+    }
+    if (err != nullptr) {
+      httpd_resp_set_status(req, "403 Forbidden");
+      char resp[112];
+      int len = snprintf(resp, sizeof(resp), "{\"ok\":false,\"error\":\"%s\"}", err);
+      return httpd_resp_send(req, resp, len);
+    }
+  }
+
+  Hub::ConfigWriteInfo info;
+  const Hub::ConfigWriteResult result = self->controller_->write_config_register(addr, value, &info, dangerous);
+  char line[96];
+  if (result == Hub::CFG_WRITE_OK && info.old_value != value) {
+    snprintf(line, sizeof(line), "%s changed: %u to %u (raw)", name, info.old_value, value);
+    self->log_event(line);
+  } else if (result == Hub::CFG_WRITE_UNVERIFIED) {
+    snprintf(line, sizeof(line), "%s: %u sent, not confirmed", name, value);
+    self->log_event(line);
+  }
+
+  // "value" is what the controller holds now, whenever that is known.
+  char resp[192];
+  const bool have_value = result == Hub::CFG_WRITE_OK || result == Hub::CFG_WRITE_NOT_APPLIED;
+  int len = snprintf(resp, sizeof(resp), "{\"ok\":%s", result == Hub::CFG_WRITE_OK ? "true" : "false");
+  if (have_value)
+    len += snprintf(resp + len, sizeof(resp) - len, ",\"value\":%u,\"old\":%u,\"echo\":%s", info.read_back,
+                    info.old_value, info.echoed ? "true" : "false");
+  if (result != Hub::CFG_WRITE_OK)
+    len += snprintf(resp + len, sizeof(resp) - len, ",\"error\":\"%s\"", Hub::config_write_result_text(result));
+  len += snprintf(resp + len, sizeof(resp) - len, "}");
+  return httpd_resp_send(req, resp, len);
 }
 
 }  // namespace smartgen_hsc941_web

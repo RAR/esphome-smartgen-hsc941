@@ -12,6 +12,13 @@ per request). Writes to these unit 1 coils change how it behaves:
   60 unit 2 absent (tcp: gateway exception 0x0B, rtu: silence)
   61 unit 2 reports register map version 2
   62 clear 60/61
+
+Unit 1 keeps a settings table: FC03 at 0x4B-0xE9 and at 1000-1158 read the same
+159 values, FC06 at 1000-1158 writes one. Register 0x22 (engine state) reads 0,
+Standby. Coils that change this:
+  70 FC06 is applied but not acknowledged (tcp: exception 0x0B, rtu: silence)
+  71 FC06 is acknowledged but not applied
+  72 clear 70/71              73 engine state reads 9 (Running)   74 Standby
 """
 import socket, struct, sys, time
 mode, port = sys.argv[1], int(sys.argv[2])
@@ -35,7 +42,7 @@ def speeduino(fc, addr, qty):
     return bytes([fc, qty * 2]) + b''.join(struct.pack('>H', r) for r in regs[addr:addr + qty])
 def handle(unit, pdu):
     """returns (response pdu or None for silence, action)"""
-    global fault, unit2
+    global fault, unit2, cfgfault, engine_state
     fc = pdu[0]; addr, val = struct.unpack('>HH', pdu[1:5])
     if unit == 2 and not (fc in (1, 3) and fault): return speeduino(fc, addr, val), None
     if fc in (1, 3) and fault == 'gw': return bytes([fc | 0x80, 0x0B]), None
@@ -46,14 +53,28 @@ def handle(unit, pdu):
             if (addr + i) % 3 == 0: bits[i // 8] |= 1 << (i % 8)
         return bytes([1, n]) + bytes(bits), None
     if fc == 3:
-        return bytes([3, val * 2]) + b''.join(struct.pack('>H', (addr + i) * 3 & 0xFFFF) for i in range(val)), None
+        if addr >= 1000 and addr + val > 1159: return bytes([0x83, 2]), None
+        return bytes([3, val * 2]) + b''.join(struct.pack('>H', reg(addr + i)) for i in range(val)), None
+    if fc == 6:
+        if not 1000 <= addr <= 1158: return bytes([0x86, 2]), None
+        if cfgfault != 'ignore': settings[addr - 1000] = val
+        if cfgfault == 'noecho': return (bytes([0x86, 0x0B]) if mode == 'tcp' else None), None
+        return pdu, None
     if fc == 5:
         if addr == 99: return bytes([0x85, 2]), None
         if addr == 51: return None, None
         if addr in (52, 53, 54): fault = {52: 'gw', 53: None, 54: 'silent'}[addr]
         if addr in (60, 61, 62): unit2 = {60: 'absent', 61: 'v2', 62: None}[addr]
+        if addr in (70, 71, 72): cfgfault = {70: 'noecho', 71: 'ignore', 72: None}[addr]
+        if addr in (73, 74): engine_state = 9 if addr == 73 else 0
         return pdu, {50: 'drop', 98: 'exit'}.get(addr)
-fault = None; unit2 = None; frames = replies = 0
+fault = None; unit2 = None; frames = replies = 0; cfgfault = None; engine_state = 0; settings = {}
+def reg(a):
+    """unit 1 holding register a"""
+    if a == 0x22: return engine_state
+    if a >= 1000: a = a - 1000 + 0x4B
+    if 0x4B <= a <= 0xE9 and a - 0x4B in settings: return settings[a - 0x4B]
+    return a * 3 & 0xFFFF
 def recvn(c, n):
     b = b''
     while len(b) < n:

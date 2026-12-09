@@ -101,6 +101,46 @@ int main(int argc, char **argv) {
   // 6f: with the gateway answering for nobody, the module is not asked at all
   CHECK(hub.write_coil(54, true)); poll(); CHECK(!ign.has_fresh_data()); CHECK(hub.write_coil(53, true)); poll();
   CHECK(ign.has_fresh_data());
+  // 6g: settings. Cooling Time is read at 0x5A and written at 1015.
+  { typedef SmartgenHSC941 H; H::ConfigWriteInfo wi;
+    size_t n = 0; const H::ConfigRange *rg = H::config_ranges(&n); CHECK(n > 10);
+    for (size_t i = 0; i < n; i++) { CHECK(rg[i].address >= 0x4B && rg[i].address <= 0xE9); CHECK(rg[i].min < rg[i].max); CHECK(rg[i].address != 0x9F); CHECK(rg[i].address != 0x94); CHECK(i == 0 || rg[i].address > rg[i - 1].address); }
+    CHECK(hub.write_config_register(0x5A, 45, &wi) == H::CFG_WRITE_OK);
+    CHECK(wi.old_value == 0x5A * 3); CHECK(wi.read_back == 45); CHECK(wi.echoed);
+    CHECK(hub.read_config_block(cfg)); CHECK(cfg[0x5A - 0x42] == 45); CHECK(cfg[0x5B - 0x42] == 0x5B * 3);
+    CHECK(hub.write_config_register(0x5A, 45, &wi) == H::CFG_WRITE_OK); CHECK(wi.old_value == 45);  // already there
+    // refused before anything is sent
+    CHECK(hub.write_config_register(0x9F, 2, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // controller address
+    CHECK(hub.write_config_register(0x4F, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // unidentified register
+    CHECK(hub.write_config_register(0x94, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // password
+    CHECK(hub.write_config_register(0xCD, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // sensor curve
+    // dangerous settings need to be asked for
+    CHECK(hub.write_config_register(0x6C, 1500, &wi) == H::CFG_WRITE_NOT_WRITABLE);
+    CHECK(hub.write_config_register(0x6C, 1500, &wi, true) == H::CFG_WRITE_OK); CHECK(wi.read_back == 1500);
+    CHECK(hub.write_config_register(0x6C, 6001, &wi, true) == H::CFG_WRITE_OUT_OF_RANGE);
+    CHECK(hub.write_config_register(0x5A, 2, &wi) == H::CFG_WRITE_OUT_OF_RANGE);
+    CHECK(hub.write_config_register(0x5A, 3601, &wi) == H::CFG_WRITE_OUT_OF_RANGE);
+    CHECK(hub.write_coil(73, true));  // engine running
+    CHECK(hub.write_config_register(0x5A, 50, &wi) == H::CFG_WRITE_NOT_STOPPED);
+    CHECK(hub.write_coil(74, true));
+    CHECK(hub.read_config_block(cfg)); CHECK(cfg[0x5A - 0x42] == 45);
+    // applied without an acknowledgement: the read-back decides
+    CHECK(hub.write_coil(70, true));
+    CHECK(hub.write_config_register(0x5A, 50, &wi) == H::CFG_WRITE_OK); CHECK(!wi.echoed); CHECK(wi.old_value == 45); CHECK(wi.read_back == 50);
+    // acknowledged but not applied
+    CHECK(hub.write_coil(71, true));
+    CHECK(hub.write_config_register(0x5A, 60, &wi) == H::CFG_WRITE_NOT_APPLIED); CHECK(wi.echoed); CHECK(wi.read_back == 50);
+    CHECK(hub.write_coil(72, true));
+    // controller not answering: nothing is sent
+    CHECK(hub.write_coil(54, true));
+    CHECK(hub.write_config_register(0x5A, 60, &wi) == H::CFG_WRITE_NO_LINK);
+    CHECK(hub.write_coil(53, true));
+    CHECK(hub.read_config_block(cfg)); CHECK(cfg[0x5A - 0x42] == 50);
+    hub.update(); hub.loop(); CHECK(hub.has_fresh_data()); CHECK(va.state == 21); }
+  // 6h: shutdown closes the connection and opens no new one
+  CHECK(hub.sock_ >= 0); hub.on_shutdown(); CHECK(hub.sock_ < 0);
+  CHECK(!hub.write_coil(0, true)); CHECK(hub.sock_ < 0);
+  hub.shutting_down_ = false; CHECK(hub.write_coil(0, true));
   // 7: server gone -> 5 failed polls -> disconnected, stays disconnected past a uint8 wrap
   hub.write_coil(98, true);  // tells server to exit
   usleep(300000);
