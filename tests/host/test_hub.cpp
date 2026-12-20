@@ -78,6 +78,8 @@ int main(int argc, char **argv) {
   CHECK(hub.write_coil(53, true)); hub.update(); hub.loop(); CHECK(hub.get_link_error() == LINK_OK);
   // 6c: ignition module stops answering. The controller stays connected; the
   // module is reported gone after three misses and its readings are withdrawn.
+  // The engine is running here: with it stopped, silence means "switched off" (6f2).
+  CHECK(hub.write_coil(73, true)); poll();
   ign.loop(); CHECK(ign.has_fresh_data());  // take in the polls the steps above ran
   const float frames_before = iframes.state;
   CHECK(hub.write_coil(60, true));
@@ -103,6 +105,26 @@ int main(int argc, char **argv) {
   // 6f: with the gateway answering for nobody, the module is not asked at all
   CHECK(hub.write_coil(54, true)); poll(); CHECK(!ign.has_fresh_data()); CHECK(hub.write_coil(53, true)); poll();
   CHECK(ign.has_fresh_data());
+  // 6f2: the module has power only while the set runs. Silent with the engine
+  // in Standby is "off", at once and without a fault; when the engine leaves
+  // Standby it is asked again on the next cycle, not after the retry interval.
+  CHECK(hub.write_coil(74, true)); CHECK(hub.write_coil(60, true));
+  poll(); poll();  // the first poll hands over the result of the one before
+  CHECK(!ign.is_connected()); CHECK(ign.is_powered_down()); CHECK(!iconn.state); CHECK(std::isnan(irpm.state));
+  CHECK(std::string(ign.get_status_text()) == "Off while the engine is stopped");
+  { std::string js; hub.build_status_json(js); CHECK(js.find("\"status\":\"Off while the engine is stopped\",\"off\":true}") != std::string::npos); }
+  CHECK(hub.has_fresh_data());
+  CHECK(hub.write_coil(73, true)); poll(); poll();  // engine starts, module still silent: not yet a fault
+  CHECK(!ign.is_powered_down()); CHECK(!ign.is_connected()); CHECK(std::string(ign.get_status_text()) == "Waiting for first reading");
+  CHECK(hub.write_coil(62, true)); poll(); poll();  // module comes up: read at once
+  CHECK(ign.is_connected()); CHECK(irpm.state == 1800);
+  // Standby again, module still answering (bench power): it is not asked at all
+  const float frames_run = iframes.state;
+  CHECK(hub.write_coil(74, true)); poll(); poll(); poll();
+  CHECK(!ign.is_connected()); CHECK(ign.is_powered_down()); CHECK(std::isnan(irpm.state));
+  CHECK(hub.write_coil(73, true)); poll(); poll();
+  CHECK(ign.is_connected()); CHECK(iframes.state <= frames_run + 2);  // only these two polls reached it, none of the three in Standby
+  CHECK(hub.write_coil(74, true)); poll(); poll(); CHECK(ign.is_powered_down());
   // 6g: settings. Cooling Time is read at 0x5A and written at 1015.
   { typedef SmartgenHSC941 H; H::ConfigWriteInfo wi;
     size_t n = 0; const H::ConfigRange *rg = H::config_ranges(&n); CHECK(n > 10);
@@ -115,7 +137,20 @@ int main(int argc, char **argv) {
     CHECK(hub.write_config_register(0x9F, 2, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // controller address
     CHECK(hub.write_config_register(0x4F, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // unidentified register
     CHECK(hub.write_config_register(0x94, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // password
-    CHECK(hub.write_config_register(0xCD, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // sensor curve
+    CHECK(hub.write_config_register(0xDC, 5, &wi) == H::CFG_WRITE_NOT_WRITABLE);   // oil pressure curve
+    // custom temperature curve: asked for like any dangerous setting, and each
+    // resistance must stay between its neighbours (the fake has 612, 615, ... 633)
+    CHECK(hub.write_config_register(0xCD, 616, &wi) == H::CFG_WRITE_NOT_WRITABLE);
+    CHECK(hub.write_config_register(0xCD, 620, &wi, true) == H::CFG_WRITE_CURVE_ORDER);
+    CHECK(hub.write_config_register(0xCD, 611, &wi, true) == H::CFG_WRITE_CURVE_ORDER);
+    CHECK(hub.read_config_block(cfg)); CHECK(cfg[0xCD - 0x42] == 615);  // nothing was sent
+    CHECK(hub.write_config_register(0xCD, 618, &wi, true) == H::CFG_WRITE_OK); CHECK(wi.old_value == 615); CHECK(wi.read_back == 618);
+    CHECK(hub.write_config_register(0xCC, 0, &wi, true) == H::CFG_WRITE_OK);       // the ends have one neighbour
+    CHECK(hub.write_config_register(0xD3, 10000, &wi, true) == H::CFG_WRITE_OK);
+    CHECK(hub.write_config_register(0xD3, 10001, &wi, true) == H::CFG_WRITE_OUT_OF_RANGE);
+    CHECK(hub.write_config_register(0xD3, 600, &wi, true) == H::CFG_WRITE_CURVE_ORDER);
+    CHECK(hub.write_config_register(0xD4, 140, &wi, true) == H::CFG_WRITE_OK);     // temperatures are free
+    CHECK(hub.write_config_register(0xDB, 301, &wi, true) == H::CFG_WRITE_OUT_OF_RANGE);
     // dangerous settings need to be asked for
     CHECK(hub.write_config_register(0x6C, 1500, &wi) == H::CFG_WRITE_NOT_WRITABLE);
     CHECK(hub.write_config_register(0x6C, 1500, &wi, true) == H::CFG_WRITE_OK); CHECK(wi.read_back == 1500);

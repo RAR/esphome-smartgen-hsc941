@@ -46,10 +46,13 @@ enum LinkError : uint8_t {
 // the task that does its own Modbus I/O, after each of its own polls, so a
 // companion never overlaps a controller request. hub_error is the outcome of
 // the controller poll that just ran: when it says the gateway itself is out of
-// reach there is no point sending anything.
+// reach there is no point sending anything. engine_state is the controller's
+// engine running status from that poll (0 = Standby), or -1 when it was not
+// read: a device powered only while the engine runs uses it to tell "switched
+// off" from "broken".
 class BusCompanion {
  public:
-  virtual void poll_bus(SmartgenHSC941 *hub, LinkError hub_error) = 0;
+  virtual void poll_bus(SmartgenHSC941 *hub, LinkError hub_error, int engine_state) = 0;
   // Adds this device's part of the status JSON the web dashboard reads:
   // `,"<key>":{...}`, leading comma included. Called from the HTTP task.
   virtual void append_status_json(std::string &out) {}
@@ -137,6 +140,7 @@ class SmartgenHSC941 : public PollingComponent {
     CFG_WRITE_NOT_STOPPED,   // engine state is not Standby; nothing was sent
     CFG_WRITE_NOT_APPLIED,   // read-back shows another value, or the controller rejected the write
     CFG_WRITE_UNVERIFIED,    // write sent, read-back failed: the setting may or may not have changed
+    CFG_WRITE_CURVE_ORDER,   // a curve resistance would no longer lie between its neighbours; nothing was sent
   };
   struct ConfigWriteInfo {
     uint16_t old_value{0};  // before the write

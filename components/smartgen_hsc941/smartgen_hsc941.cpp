@@ -861,7 +861,11 @@ bool SmartgenHSC941::read_config_block(uint16_t *data) {
 // crank disconnect, output and sensor assignment); callers must ask for those
 // explicitly. Left out on purpose: controller address (0x9F), password
 // (0x94), and registers not yet identified (0x4F, 0x83-0x84, 0x8B-0x93,
-// 0xA0-0xAF, 0xB3-0xB7, 0xBC-0xCB, the sensor curves 0xCC-0xE9).
+// 0xA0-0xAF, 0xB3-0xB7, 0xBC-0xCB), and the oil pressure curve 0xDC-0xE9,
+// whose points 7 and 8 lie outside this table.
+// Custom temperature curve, 0xCC-0xDB: eight resistances in 0.1 ohm (the
+// manual allows 0 to 1 kilohm) and eight temperatures. The resistances must
+// rise from point 1 to point 8; write_config_register() checks that.
 static const SmartgenHSC941::ConfigRange CONFIG_RANGES[] = {
     {0x4B, 0, 16, "Aux Input 4 Function", false},
     {0x4C, 0, 200, "Aux Input 4 Delay", false},
@@ -941,6 +945,22 @@ static const SmartgenHSC941::ConfigRange CONFIG_RANGES[] = {
     {0xB9, 0, 1000, "Low Oil Pressure Warning", false},
     {0xBA, 0, 1000, "Aux Sensor Warning", false},
     {0xBB, 0, 16, "Aux Input 6 Function", false},
+    {0xCC, 0, 10000, "Temp Curve Resistance 1", true},
+    {0xCD, 0, 10000, "Temp Curve Resistance 2", true},
+    {0xCE, 0, 10000, "Temp Curve Resistance 3", true},
+    {0xCF, 0, 10000, "Temp Curve Resistance 4", true},
+    {0xD0, 0, 10000, "Temp Curve Resistance 5", true},
+    {0xD1, 0, 10000, "Temp Curve Resistance 6", true},
+    {0xD2, 0, 10000, "Temp Curve Resistance 7", true},
+    {0xD3, 0, 10000, "Temp Curve Resistance 8", true},
+    {0xD4, 0, 300, "Temp Curve Temperature 1", true},
+    {0xD5, 0, 300, "Temp Curve Temperature 2", true},
+    {0xD6, 0, 300, "Temp Curve Temperature 3", true},
+    {0xD7, 0, 300, "Temp Curve Temperature 4", true},
+    {0xD8, 0, 300, "Temp Curve Temperature 5", true},
+    {0xD9, 0, 300, "Temp Curve Temperature 6", true},
+    {0xDA, 0, 300, "Temp Curve Temperature 7", true},
+    {0xDB, 0, 300, "Temp Curve Temperature 8", true},
 };
 
 const SmartgenHSC941::ConfigRange *SmartgenHSC941::config_ranges(size_t *count) {
@@ -956,6 +976,8 @@ const char *SmartgenHSC941::config_write_result_text(ConfigWriteResult result) {
       return "This setting cannot be changed from here";
     case CFG_WRITE_OUT_OF_RANGE:
       return "Value is outside the allowed range";
+    case CFG_WRITE_CURVE_ORDER:
+      return "Curve resistances must rise from point 1 to point 8";
     case CFG_WRITE_NO_LINK:
       return "Controller did not answer";
     case CFG_WRITE_NOT_STOPPED:
@@ -973,6 +995,7 @@ SmartgenHSC941::ConfigWriteResult SmartgenHSC941::write_config_register(uint16_t
   static const uint16_t CFG_TABLE_START = 0x004B;   // where the table is read
   static const uint16_t CFG_WRITE_BASE = 1000;      // where the same table is written
   static const uint16_t ENGINE_STATE_REG = 0x0022;  // 0 = Standby (protocol Table 14)
+  static const uint16_t CURVE_R_FIRST = 0x00CC, CURVE_R_LAST = 0x00D3;  // custom temperature curve, resistances
   // Over RS485 the controller applied a write but sent no echo within a second
   // (seen through a gateway, 2026-12-08), so the echo gets a long wait and the
   // read-back, not the echo, decides the outcome.
@@ -1008,6 +1031,21 @@ SmartgenHSC941::ConfigWriteResult SmartgenHSC941::write_config_register(uint16_t
   }
 
   const uint16_t write_reg = CFG_WRITE_BASE + (address - CFG_TABLE_START);
+
+  // A curve whose resistances do not rise is an error to the controller (user
+  // manual, section 10), so each point must stay between its neighbours.
+  if (address >= CURVE_R_FIRST && address <= CURVE_R_LAST) {
+    uint16_t r[CURVE_R_LAST - CURVE_R_FIRST + 1];
+    vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
+    if (!this->read_holding_registers_(CFG_WRITE_BASE + (CURVE_R_FIRST - CFG_TABLE_START), sizeof(r) / sizeof(r[0]), r))
+      return CFG_WRITE_NO_LINK;
+    const int i = address - CURVE_R_FIRST;
+    if ((i > 0 && value < r[i - 1]) || (address < CURVE_R_LAST && value > r[i + 1])) {
+      ESP_LOGW(TAG, "%s not written: %u is not between its neighbours", range->name, value);
+      return CFG_WRITE_CURVE_ORDER;
+    }
+  }
+
   vTaskDelay(pdMS_TO_TICKS(INTER_FRAME_DELAY_MS));
   if (!this->read_holding_registers_(write_reg, 1, &info->old_value))
     return CFG_WRITE_NO_LINK;
@@ -1517,8 +1555,9 @@ void SmartgenHSC941::do_poll_() {
 
   // Other units on the bus go last, so they can never delay the controller's
   // own readings.
+  const int engine_state = result.regs_ok ? (int) result.reg_data[0x0022 - POLL_REG_START] : -1;
   for (auto *companion : this->bus_companions_)
-    companion->poll_bus(this, (result.coils_ok || result.regs_ok) ? LINK_OK : result.error);
+    companion->poll_bus(this, (result.coils_ok || result.regs_ok) ? LINK_OK : result.error, engine_state);
 }
 
 // ============================================================

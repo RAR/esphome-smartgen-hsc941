@@ -434,6 +434,8 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .cfg-status.ok{color:var(--green)}
 .cfg-status.err{color:var(--red)}
 .cfg-grp{margin-bottom:12px}
+.cfg-hd-act{float:right;margin-top:-3px}
+.cfg-note{font-size:.66rem;color:var(--dim);padding:5px 0 3px}
 .cfg-grp-hd{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);padding:6px 0 4px;border-bottom:1px solid var(--border);margin-bottom:2px}
 .cfg-tbl{width:100%;border-collapse:collapse;font-size:.73rem}
 .cfg-tbl td{padding:4px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
@@ -1071,13 +1073,14 @@ function updateIgnition(g){
  ignSeen=true;sec.style.display='';
  const on=!!g.connected,bd=document.getElementById('ignBadge'),note=document.getElementById('ignNote');
  if(on){bd.textContent='ONLINE';bd.className='badge badge-conn';}
+ else if(g.off){bd.textContent='OFF';bd.className='badge badge-unk';}
  else if(g.status==='Waiting for first reading'){bd.textContent='CONNECTING';bd.className='badge badge-unk';}
  else{bd.textContent='OFFLINE';bd.className='badge badge-disc';}
  if(on){note.style.display='none';}
  else{
   const why=g.map_version!=null?'It reports register map version '+g.map_version+', which this firmware cannot decode':(g.status||'Not answering');
   note.style.display='';
-  note.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 015.8 1c0 2-3 2.5-3 4.5"/><line x1="12" y1="17.5" x2="12.01" y2="17.5"/></svg><div>Ignition module not readable<span>'+esc(why)+'. Its readings are not shown until it answers.</span></div>';
+  note.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 015.8 1c0 2-3 2.5-3 4.5"/><line x1="12" y1="17.5" x2="12.01" y2="17.5"/></svg><div>'+(g.off?'Ignition module is off<span>It has power only while the engine is starting or running, and is not read until then.</span>':'Ignition module not readable<span>'+esc(why)+'. Its readings are not shown until it answers.</span>')+'</div>';
  }
  const set=(id,t)=>{const e=document.getElementById(id);if(e)e.textContent=t;};
  const n=(v,d)=>on&&v!=null?v.toFixed(d):'--';
@@ -1960,15 +1963,15 @@ const CFG_MAP=[
  {a:0xBD,n:'Full-load Current',u:'A',s:1,g:'Electrical'},
  {a:0xBE,n:'Over Current',u:'%',s:1,g:'Protection'},
  // Sensor calibration curves
- // Layout inferred from a live unit's values (resistances rising, temperatures falling); not confirmed
- {a:0xCC,n:'Water Temp R1',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xCD,n:'Water Temp R2',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xCE,n:'Water Temp R3',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xCF,n:'Water Temp R4',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD0,n:'Water Temp R5',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD1,n:'Water Temp R6',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD2,n:'Water Temp R7',u:'\u2126',s:1,g:'Calibration: Water Temp'},
- {a:0xD3,n:'Water Temp R8',u:'\u2126',s:1,g:'Calibration: Water Temp'},
+ // Water temp: resistances in 0.1 ohm, rising; the manual allows 0 to 1 kilohm. Oil pressure layout is inferred, not confirmed
+ {a:0xCC,n:'Water Temp R1',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xCD,n:'Water Temp R2',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xCE,n:'Water Temp R3',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xCF,n:'Water Temp R4',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xD0,n:'Water Temp R5',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xD1,n:'Water Temp R6',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xD2,n:'Water Temp R7',u:'\u2126',s:10,g:'Calibration: Water Temp'},
+ {a:0xD3,n:'Water Temp R8',u:'\u2126',s:10,g:'Calibration: Water Temp'},
  {a:0xD4,n:'Water Temp T1',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
  {a:0xD5,n:'Water Temp T2',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
  {a:0xD6,n:'Water Temp T3',u:'\u00b0C',s:1,g:'Calibration: Water Temp'},
@@ -2065,6 +2068,52 @@ function cfgWrite(addr,raw,pin){
   else{st.textContent='Not changed';st.className='cfg-status err';toast(p.n+' was not changed: '+(d.error||'unknown error'),'err');}
  }).catch(()=>{renderCfg(cfgData);st.textContent='Error';st.className='cfg-status err';toast(p.n+': no answer from this device. Read the settings again to see whether it changed.','err');});
 }
+/* Custom temperature curve: all 16 points edited together, one PIN, written one register at a time */
+const CV_GRP='Calibration: Water Temp',CV_R0=0xCC,CV_T0=0xD4,CV_N=8;
+function cvAddrs(){const a=[];for(let i=0;i<2*CV_N;i++)a.push(CV_R0+i);return a;}
+function cvEdit(){
+ renderCfg(cfgData);
+ cvAddrs().forEach(addr=>{
+  const p=CFG_MAP.find(x=>x.a===addr),rw=cfgRw(addr),tr=document.getElementById('cfgRow'+addr);
+  if(!p||!rw||!tr)return;
+  tr.classList.add('editing');
+  tr.querySelector('.cfg-val').innerHTML='<input class="cfg-in" id="cvIn'+addr+'" type="number" inputmode="decimal" min="'+(rw[1]/p.s)+'" max="'+(rw[2]/p.s)+'" step="'+(p.s>1?1/p.s:1)+'" value="'+cfgVal(cfgData.data[addr-cfgData.start],p.s)+'" aria-label="'+p.n+'"><span class="cfg-unit"> '+p.u+'</span>';
+  tr.querySelector('.cfg-act').innerHTML='';
+ });
+ document.querySelector('#cvHd .cfg-hd-act').innerHTML='<button class="cfg-btn" onclick="renderCfg(cfgData)">Cancel</button><button class="cfg-btn pri" onclick="cvSave()">Save curve</button>';
+ const f=document.getElementById('cvIn'+CV_R0);if(f){f.focus();f.select();}
+}
+function cvSave(){
+ const nv={};let prev=null;
+ for(const addr of cvAddrs()){
+  const p=CFG_MAP.find(x=>x.a===addr),rw=cfgRw(addr),inp=document.getElementById('cvIn'+addr);
+  if(!p||!rw||!inp)return;
+  const v=parseFloat(inp.value),raw=Math.round(v*p.s);
+  if(inp.value.trim()===''||isNaN(v)||Math.abs(v*p.s-raw)>1e-6||raw<rw[1]||raw>rw[2]){
+   toast(p.n+' must be between '+cfgVal(rw[1],p.s)+' and '+cfgFmt(rw[2],p),'err');inp.focus();return;}
+  if(addr<CV_T0){if(prev!=null&&raw<prev){toast(p.n+' is lower than the point before it. Resistances must rise from R1 to R8.','err');inp.focus();return;}prev=raw;}
+  nv[addr]=raw;
+ }
+ const old=a=>cfgData.data[a-cfgData.start],ch=cvAddrs().filter(a=>nv[a]!==old(a));
+ if(!ch.length){renderCfg(cfgData);return;}
+ // Each resistance must stay between its neighbours at every step: raise from the top down, then lower from the bottom up
+ const up=ch.filter(a=>a<CV_T0&&nv[a]>old(a)).reverse(),dn=ch.filter(a=>a<CV_T0&&nv[a]<old(a)),tt=ch.filter(a=>a>=CV_T0);
+ const todo=up.concat(dn,tt).map(a=>[a,nv[a]]);
+ askConfirm({title:'Save the temperature curve?',msg:todo.length+' of 16 points change. They are written one at a time and each is read back. A wrong curve makes the controller read the wrong water temperature, which can stop the generator from protecting itself.',ok:'Save curve',pin:true,danger:true,secret:true,run:(pin)=>cvWrite(todo,pin,0)});
+}
+function cvWrite(todo,pin,i){
+ const st=document.getElementById('cfgStatus');
+ if(i>=todo.length){renderCfg(cfgData);st.textContent='OK';st.className='cfg-status ok';toast('Temperature curve saved: '+todo.length+(todo.length===1?' point':' points')+' changed','ok');return;}
+ const addr=todo[i][0],p=CFG_MAP.find(x=>x.a===addr);
+ st.textContent='Writing '+(i+1)+' of '+todo.length+'\u2026';st.className='cfg-status loading';
+ document.querySelectorAll('.cfg-btn').forEach(b=>b.disabled=true);
+ const stop=why=>{renderCfg(cfgData);st.textContent='Not finished';st.className='cfg-status err';toast('Stopped at '+p.n+': '+why+'. '+i+' of '+todo.length+' points were written; the table shows what the controller has now.','err');};
+ fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({addr:addr,value:todo[i][1],pin:pin})})
+ .then(r=>r.json()).then(d=>{
+  if(d.value!=null)cfgData.data[addr-cfgData.start]=d.value;
+  if(d.ok)cvWrite(todo,pin,i+1);else stop(d.error||'unknown error');
+ }).catch(()=>stop('no answer from this device'));
+}
 function renderCfg(d){
  const start=d.start,data=d.data;
  const hint=document.getElementById('cfgHint');if(hint)hint.textContent=d.writable?CFG_HINT_RW+(d.danger?CFG_HINT_PIN:CFG_HINT_NOPIN):CFG_HINT_RO;
@@ -2078,7 +2127,8 @@ function renderCfg(d){
  });
  let h='';
  for(const g in groups){
-  h+='<div class="cfg-grp"><div class="cfg-grp-hd">'+g+'</div><table class="cfg-tbl">';
+  const cv=g===CV_GRP&&d.writable&&d.danger&&cfgRw(CV_R0);
+  h+='<div class="cfg-grp"><div class="cfg-grp-hd"'+(cv?' id="cvHd"':'')+'>'+g+(cv?'<span class="cfg-hd-act"><button class="cfg-btn" onclick="cvEdit()">Edit curve</button></span>':'')+'</div>'+(cv?'<div class="cfg-note">Used only while Water Temp Sensor Type is Custom Res. Resistances must rise from R1 to R8.</div>':'')+'<table class="cfg-tbl">';
   groups[g].forEach(r=>{
    const lk=CFG_LBL[r.addr],lb=lk&&lk[r.raw]!=null?lk[r.raw]:null;
    const rw=cfgRw(r.addr);

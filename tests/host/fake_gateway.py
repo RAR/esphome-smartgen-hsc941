@@ -14,8 +14,8 @@ per request). Writes to these unit 1 coils change how it behaves:
   62 clear 60/61
 
 Unit 1 keeps a settings table: FC03 at 0x4B-0xE9 and at 1000-1158 read the same
-159 values, FC06 at 1000-1158 writes one. Register 0x22 (engine state) reads 0,
-Standby. Coils that change this:
+159 values, FC06 at 1000-1158 writes one. Register 0x22 (engine state) reads 9,
+Running. Coils that change this:
   70 FC06 is applied but not acknowledged (tcp: exception 0x0B, rtu: silence)
   71 FC06 is acknowledged but not applied
   72 clear 70/71              73 engine state reads 9 (Running)   74 Standby
@@ -68,7 +68,7 @@ def handle(unit, pdu):
         if addr in (70, 71, 72): cfgfault = {70: 'noecho', 71: 'ignore', 72: None}[addr]
         if addr in (73, 74): engine_state = 9 if addr == 73 else 0
         return pdu, {50: 'drop', 98: 'exit'}.get(addr)
-fault = None; unit2 = None; frames = replies = 0; cfgfault = None; engine_state = 0; settings = {}
+fault = None; unit2 = None; frames = replies = 0; cfgfault = None; engine_state = 9; settings = {}
 def reg(a):
     """unit 1 holding register a"""
     if a == 0x22: return engine_state

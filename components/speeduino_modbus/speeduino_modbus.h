@@ -70,7 +70,8 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   // Runs on the hub's bus task.
-  void poll_bus(smartgen_hsc941::SmartgenHSC941 *hub, smartgen_hsc941::LinkError hub_error) override;
+  void poll_bus(smartgen_hsc941::SmartgenHSC941 *hub, smartgen_hsc941::LinkError hub_error,
+                int engine_state) override;
 
   // `,"ignition":{...}` for the web dashboard. Readings are present only
   // while connected.
@@ -81,6 +82,10 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   bool is_connected() const { return this->state_ == STATE_ONLINE; }
   // The most recent read succeeded: the published values are current.
   bool has_fresh_data() const { return this->state_ == STATE_ONLINE && this->failures_ == 0; }
+  // The module is silent and the controller reports the engine stopped. The
+  // module has power only while the set is starting or running, so this is
+  // its normal resting state and not a fault.
+  bool is_powered_down() const { return this->powered_down_; }
   // The module answers but reports a register map version other than ours.
   bool is_map_unknown() const { return this->map_unknown_; }
   // "" while connected, otherwise why not.
@@ -96,6 +101,7 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   enum State : uint8_t { STATE_UNKNOWN, STATE_ONLINE, STATE_OFFLINE };
   struct Result {
     bool ok;
+    bool engine_stopped;  // the controller reported Standby in the same cycle
     smartgen_hsc941::LinkError error;
     uint16_t regs[REGISTER_COUNT];
   };
@@ -107,6 +113,7 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   smartgen_hsc941::SmartgenHSC941 *hub_{nullptr};
   uint8_t address_{2};
   uint32_t retry_interval_ms_{30000};
+  int last_engine_state_{-1};  // bus task only
 
   sensor::Sensor *sensors_[SENSOR_COUNT]{};
   binary_sensor::BinarySensor *flags_[FLAG_COUNT]{};
@@ -119,6 +126,7 @@ class SpeeduinoModbus : public Component, public smartgen_hsc941::BusCompanion {
   State state_{STATE_UNKNOWN};
   uint8_t failures_{0};
   bool map_unknown_{false};
+  bool powered_down_{false};
   uint16_t seen_map_version_{0};
   smartgen_hsc941::LinkError error_{smartgen_hsc941::LINK_OK};
   // Missed reads tolerated before the module is reported gone.

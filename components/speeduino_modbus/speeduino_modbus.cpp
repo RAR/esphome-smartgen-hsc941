@@ -108,12 +108,26 @@ void SpeeduinoModbus::dump_config() {
 // ============================================================
 //  Bus task: one read of registers 0-22
 // ============================================================
-void SpeeduinoModbus::poll_bus(smartgen_hsc941::SmartgenHSC941 *hub, LinkError hub_error) {
+void SpeeduinoModbus::poll_bus(smartgen_hsc941::SmartgenHSC941 *hub, LinkError hub_error, int engine_state) {
   if (this->mutex_ == nullptr)
     return;  // setup() has not run yet
 
+  // The module has power only while the set is starting or running. When the
+  // engine leaves Standby, ask on every cycle again at once: waiting out the
+  // retry interval would miss the start.
+  if (engine_state > 0 && this->last_engine_state_ == 0)
+    this->unanswered_ = 0;
+  if (engine_state >= 0)
+    this->last_engine_state_ = engine_state;
+
   Result result{};
-  if (gateway_down(hub_error)) {
+  result.engine_stopped = engine_state == 0;
+  if (result.engine_stopped) {
+    // Standby: the module has no power, so it is not asked at all. Each
+    // unanswered request would hold the line for a full reply timeout.
+    result.error = smartgen_hsc941::LINK_NO_RESPONSE;
+    this->unanswered_ = 0;  // ask on the first cycle after Standby
+  } else if (gateway_down(hub_error)) {
     // Nothing was sent, so nothing was wasted: ask again as soon as the
     // gateway is back instead of waiting out the retry interval.
     result.error = hub_error;
@@ -183,6 +197,7 @@ void SpeeduinoModbus::process_(const Result &result) {
 
   if (result.ok) {
     this->map_unknown_ = false;
+    this->powered_down_ = false;
     this->seen_map_version_ = MAP_VERSION;
     this->error_ = smartgen_hsc941::LINK_OK;
     this->failures_ = 0;
@@ -201,6 +216,28 @@ void SpeeduinoModbus::process_(const Result &result) {
 
   this->map_unknown_ = false;
   this->error_ = result.error;
+
+  // With the engine stopped the module is switched off and was not asked:
+  // withdraw the readings, but raise no warning.
+  const bool silent = result.error == smartgen_hsc941::LINK_NO_RESPONSE ||
+                      result.error == smartgen_hsc941::LINK_CONTROLLER_SILENT;
+  if (result.engine_stopped && silent) {
+    if (!this->powered_down_)
+      ESP_LOGI(TAG, "Engine stopped: unit %u is taken as switched off and not asked", this->address_);
+    this->powered_down_ = true;
+    this->failures_ = OFFLINE_AFTER;
+    this->go_offline_();
+    this->status_clear_warning();
+    return;
+  }
+  if (this->powered_down_) {
+    // The engine is starting: give the module the usual few polls to answer
+    // before calling it missing.
+    this->powered_down_ = false;
+    this->state_ = STATE_UNKNOWN;
+    this->failures_ = 0;
+  }
+
   if (this->failures_ < OFFLINE_AFTER)
     this->failures_++;
   if (this->failures_ >= OFFLINE_AFTER && this->state_ != STATE_OFFLINE) {
@@ -269,6 +306,8 @@ void SpeeduinoModbus::append_status_json(std::string &out) {
   out += ",\"status\":\"";
   out += this->get_status_text();
   out += '"';
+  if (this->powered_down_)
+    out += ",\"off\":true";
   if (this->map_unknown_) {
     snprintf(buf, sizeof(buf), ",\"map_version\":%u", this->seen_map_version_);
     out += buf;
@@ -298,6 +337,10 @@ void SpeeduinoModbus::append_status_json(std::string &out) {
 const char *SpeeduinoModbus::get_status_text() const {
   if (this->map_unknown_)
     return "Unknown register map";
+  if (this->powered_down_)
+    return "Off while the engine is stopped";
+  if (this->state_ == STATE_UNKNOWN)
+    return "Waiting for first reading";
   switch (this->error_) {
     case smartgen_hsc941::LINK_OK:
       return this->state_ == STATE_ONLINE ? "" : "Waiting for first reading";

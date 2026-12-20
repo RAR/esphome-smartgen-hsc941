@@ -228,7 +228,8 @@ With `allow_settings_write: true` the Controller tab shows a **Change** button b
 
 - **What can be changed:** every setting whose register has been identified: the timers, electrical settings, shutdown and warning thresholds, battery thresholds, and aux input functions, delays and active states. Each value is checked against the range in the manual's Table 10, and settings with named choices get a dropdown.
 - **Dangerous settings (marked ⚠):** Rated Speed, the governor/PID gains, the aux output functions, crank disconnect, Voltage Input Mode, the idle settings and the sensor types can stop the set from running or protecting itself when wrong. They need `settings_pin_code`, which is asked for on every change and checked on the device; it is never sent to the browser, unlike `pin_code`. Without it they stay locked. Five wrong PINs lock them for five minutes.
-- **Never writable:** the controller address, the controller password, and registers that are not identified yet (among them the sensor calibration curves and the current-transformer settings).
+- **Custom temperature curve:** the eight resistance and eight temperature points (PIN-protected) have an **Edit curve** button that takes all 16 at once. The curve applies only while Water Temp Sensor Type is Custom Res. Resistances must rise from R1 to R8; a point that would break that order is refused. Confirmed on a real controller (software 17) on 2026-12-20.
+- **Never writable:** the controller address, the controller password, and registers that are not identified yet (among them the oil pressure calibration curve and the current-transformer settings).
 - **Only in standby:** the hub reads the engine state from the controller before every write and refuses unless it is Standby. The manual warns that changing settings on a running set can cause an alarm or a shutdown.
 - **Read-back decides:** over RS485 the controller has been seen to apply a write without acknowledging it, so the hub waits up to 3 s for the acknowledgement and then trusts only the read-back.
 - **Not yet known:** whether written values survive the controller losing power, and how writes behave once the controller's password is changed from the factory 1234. Tested against a simulated controller only.
@@ -287,6 +288,7 @@ The module is read once per hub `update_interval`, after the controller's own po
 
 - After three missed reads `connected` turns off and the readings become unknown, so a stale RPM is never shown.
 - A module that is not answering is then asked only every `retry_interval`, because each unanswered request costs a full reply timeout.
+- The module has power only while the set is starting or running. While the controller reports Standby the module is not asked at all, and it is shown as **Off**, not as a fault: `connected` turns off and the readings become unknown at once, with no warning. This also holds for a module powered on a bench: it is read only once the controller leaves Standby. From then on it is asked on every cycle.
 - If the module reports a register map version this component does not know, it logs an error and decodes nothing. `map_version` still shows the number.
 
 | Sensor | Unit | Notes |
