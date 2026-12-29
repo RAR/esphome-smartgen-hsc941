@@ -1268,9 +1268,10 @@ void SmartgenHSC941::process_register_data_(const uint16_t *data,
   v = get_reg(0x000C);
   if (v >= 0) pub_if_valid(this->gen_voltage_ca_sensor_, (uint16_t) v, 1.0f);
 
-  // Register 0013: Gen. Frequency (ratio 0.01 Hz)
+  // Register 0013: Gen. Frequency. The protocol document says 0.01 Hz, but a
+  // running set (software 17) sent 599 at 1783 r/min, so it is 0.1 Hz.
   v = get_reg(0x000D);
-  if (v >= 0) pub_if_valid(this->gen_frequency_sensor_, (uint16_t) v, 0.01f);
+  if (v >= 0) pub_if_valid(this->gen_frequency_sensor_, (uint16_t) v, 0.1f);
 
   // Register 0014: Phase A Current (ratio 0.1 A)
   v = get_reg(0x000E);

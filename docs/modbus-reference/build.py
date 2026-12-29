@@ -127,7 +127,7 @@ MEAS = [
     (10, 10, "Generator voltage A–B", "1", "V", "u16", ""),
     (11, 11, "Generator voltage B–C", "1", "V", "u16", ""),
     (12, 12, "Generator voltage C–A", "1", "V", "u16", ""),
-    (13, 13, "Generator frequency", "0.01", "Hz", "u16", ""),
+    (13, 13, "Generator frequency", "0.1", "Hz", "u16", "the manufacturer's document says 0.01; a running set sent 599 for 59.9 Hz"),
     (14, 14, "Phase A current", "0.1", "A", "u16", ""),
     (15, 15, "Phase B current", "0.1", "A", "u16", ""),
     (16, 16, "Phase C current", "0.1", "A", "u16", ""),

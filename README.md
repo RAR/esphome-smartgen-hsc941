@@ -526,7 +526,7 @@ sensor:
 | `gen_voltage_ab` | V | 0010 | 1 | Generator line voltage AB |
 | `gen_voltage_bc` | V | 0011 | 1 | Generator line voltage BC |
 | `gen_voltage_ca` | V | 0012 | 1 | Generator line voltage CA |
-| `gen_frequency` | Hz | 0013 | 0.01 | Generator frequency |
+| `gen_frequency` | Hz | 0013 | 0.1 | Generator frequency (the protocol document says 0.01; a running set sends 599 for 59.9 Hz) |
 | `phase_a_current` | A | 0014 | 0.1 | Phase A current |
 | `phase_b_current` | A | 0015 | 0.1 | Phase B current |
 | `phase_c_current` | A | 0016 | 0.1 | Phase C current |
