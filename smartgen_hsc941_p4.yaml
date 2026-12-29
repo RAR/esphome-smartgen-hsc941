@@ -1954,3 +1954,18 @@ interval:
                       id: lbl_mode_badge
                       text: "STOP"
                       text_color: 0xef4444
+
+# ============================================================
+#  Battery chargers behind the transfer switch (optional)
+# ============================================================
+# Shows, controls and sequences chargers that the generator feeds through a
+# transfer switch the HSC941 operates. Give it your own entities (see the
+# README section "Battery Chargers" for what they must get right):
+#
+# genset_charger:
+#   smartgen_hsc941_id: genset
+#   chargers:
+#     - name: A
+#       pause_switch_id: charger_a_pause     # switch, on = paused, restore_mode: DISABLED
+#       current_limit_id: charger_a_limit    # number, A
+#       online_id: charger_a_online          # binary_sensor

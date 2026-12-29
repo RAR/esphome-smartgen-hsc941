@@ -74,6 +74,7 @@ class SmartgenHSC941Display : public Component {
   void update_status_bar_();
   void update_status_sentence_();
   void update_event_log_();
+  void update_chargers_();
 
   // Shows a sensor value on a label, or "--" when offline / no reading
   void show_(lv_obj_t *label, sensor::Sensor *s, const char *fmt, float scale = 1.0f, float offset = 0.0f);

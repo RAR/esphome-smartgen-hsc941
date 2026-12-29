@@ -15,6 +15,7 @@ inline int xSemaphoreGive(SemaphoreHandle_t) { return pdTRUE; }
 inline void vTaskDelay(uint32_t ms) { usleep(ms * 1000); }
 inline int xTaskCreatePinnedToCore(void (*)(void *), const char *, int, void *, int, TaskHandle_t *, int) { return pdFAIL; }
 inline void xTaskNotifyGive(TaskHandle_t) {}
+inline TaskHandle_t xTaskGetCurrentTaskHandle() { return nullptr; }
 inline uint32_t ulTaskNotifyTake(int, uint32_t) { return 0; }
 inline QueueHandle_t xQueueCreate(unsigned, unsigned) { return nullptr; }
 inline int xQueueSend(QueueHandle_t, const void *, uint32_t) { return 0; }

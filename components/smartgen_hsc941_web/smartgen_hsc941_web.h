@@ -124,6 +124,7 @@ class SmartgenHSC941Web : public Component {
   static esp_err_t handle_api_relay_(httpd_req_t *req);
   static esp_err_t handle_api_exercise_get_(httpd_req_t *req);
   static esp_err_t handle_api_exercise_post_(httpd_req_t *req);
+  static esp_err_t handle_api_charger_post_(httpd_req_t *req);
   static esp_err_t handle_api_thermostat_get_(httpd_req_t *req);
   static esp_err_t handle_api_thermostat_post_(httpd_req_t *req);
   static esp_err_t handle_api_eventlog_get_(httpd_req_t *req);

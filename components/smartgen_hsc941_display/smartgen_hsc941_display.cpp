@@ -356,9 +356,69 @@ static void modal_close() {
 
 static void modal_cancel_cb(lv_event_t *e) { modal_close(); }
 
+// ---- Chargers tab: the load controller's hold and limit ----
+static void show_confirm(const CommandDef *cmd);
+// Not controller commands: they reuse the confirmation prompt only.
+static const CommandDef CHG_HOLD = {0xFFFF, "Hold charging", "Hold charging?",
+                                    "The chargers are paused and stay paused\nuntil you release them.", false, false,
+                                    nullptr, nullptr, nullptr, nullptr};
+static const CommandDef CHG_RELEASE = {0xFFFE, "Release hold", "Release the chargers?",
+                                       "Charging starts again: at once on house power,\none charger at a time on the generator.",
+                                       false, false, nullptr, nullptr, nullptr, nullptr};
+static float s_chg_want = NAN;     // limit being dialled in, A
+static uint32_t s_chg_want_ms = 0; // last tap
+static bool s_chg_unsent = false;
+static const uint32_t CHG_SEND_AFTER_MS = 600;  // one command for a burst of taps: each is a flash write in the charger
+static const uint32_t CHG_WANT_KEEP_MS = 8000;
+
+static smartgen_hsc941::LoadController *chg_load() { return s_hub != nullptr ? s_hub->get_load_controller() : nullptr; }
+
+static void chg_hold_cb(lv_event_t *e) {
+  smartgen_hsc941::LoadView v;
+  auto *load = chg_load();
+  if (load == nullptr || !load->get_view(&v)) {
+    toast("The chargers are not set up", TOAST_NEUTRAL);
+    return;
+  }
+  show_confirm(v.hold ? &CHG_RELEASE : &CHG_HOLD);
+}
+
+static void chg_step_cb(lv_event_t *e) {
+  const int delta = (int) (intptr_t) lv_event_get_user_data(e);
+  smartgen_hsc941::LoadView v;
+  auto *load = chg_load();
+  if (load == nullptr || !load->get_view(&v) || std::isnan(v.limit)) {
+    toast("The chargers have not reported their limit yet", TOAST_NEUTRAL);
+    return;
+  }
+  float want = (std::isnan(s_chg_want) ? v.limit : s_chg_want) + (float) delta;
+  want = std::min(v.max, std::max(v.min, want));
+  s_chg_want = want;
+  s_chg_want_ms = millis();
+  s_chg_unsent = true;
+  set_textf(objects.chg_limit_label, "%.0f A", want);
+}
+
+static void chg_tick(uint32_t now) {
+  if (s_chg_unsent && (now - s_chg_want_ms) >= CHG_SEND_AFTER_MS) {
+    s_chg_unsent = false;
+    auto *load = chg_load();
+    if (load != nullptr)
+      load->set_limit(s_chg_want);
+  }
+}
+
 static void modal_confirm_cb(lv_event_t *e) {
   const CommandDef *cmd = s_pending;
   modal_close();
+  if (cmd == &CHG_HOLD || cmd == &CHG_RELEASE) {
+    auto *load = chg_load();
+    if (load != nullptr) {
+      load->set_hold(cmd == &CHG_HOLD);
+      toast(cmd == &CHG_HOLD ? "Chargers held" : "Hold released", TOAST_GOOD);
+    }
+    return;
+  }
   if (cmd == nullptr || s_hub == nullptr)
     return;
   // The link may have dropped, or the mode changed, while the prompt was open
@@ -538,6 +598,20 @@ void SmartgenHSC941Display::setup() {
   for (auto &b : buttons)
     lv_obj_add_event_cb(b.button, command_button_cb, LV_EVENT_CLICKED, (void *) find_command(b.coil));
 
+  // Chargers tab: a tap is 1 A, holding the button steps 5 A at a time.
+  lv_obj_add_event_cb(objects.chg_hold_button, chg_hold_cb, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_event_cb(objects.chg_minus_button, chg_step_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) -1);
+  lv_obj_add_event_cb(objects.chg_plus_button, chg_step_cb, LV_EVENT_SHORT_CLICKED, (void *) (intptr_t) 1);
+  lv_obj_add_event_cb(objects.chg_minus_button, chg_step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *) (intptr_t) -5);
+  lv_obj_add_event_cb(objects.chg_plus_button, chg_step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *) (intptr_t) 5);
+  // No chargers configured: take the tab off the bar.
+  if (this->hub_ == nullptr || this->hub_->get_load_controller() == nullptr) {
+    lv_obj_t *tab_button = lv_obj_get_child(tab_bar, lv_obj_get_index(objects.chargers));
+    if (tab_button != nullptr)
+      lv_obj_add_flag(tab_button, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(objects.chg_status_label, "The chargers are not set up");
+  }
+
   // Report the outcome of every command (including ones sent from the web
   // dashboard or Home Assistant) once the controller has answered.
   if (this->hub_ != nullptr) {
@@ -578,6 +652,7 @@ void SmartgenHSC941Display::loop() {
   uint32_t now = millis();
   toast_tick(now);
   modal_tick(now);
+  chg_tick(now);
 
   if (now - this->last_update_ms_ < UPDATE_INTERVAL_MS)
     return;
@@ -595,6 +670,82 @@ void SmartgenHSC941Display::loop() {
   this->update_alarms_();
   this->update_status_bar_();
   this->update_event_log_();
+  this->update_chargers_();
+}
+
+// ============================================================
+//  Chargers tab
+// ============================================================
+void SmartgenHSC941Display::update_chargers_() {
+  smartgen_hsc941::LoadView v;
+  auto *load = chg_load();
+  if (load == nullptr)
+    return;
+  if (!load->get_view(&v)) {
+    set_text(objects.chg_status_label, "Waiting for data");
+    return;
+  }
+  const bool offline = strcmp(v.key, "offline") == 0;
+  const bool problem = offline || strcmp(v.key, "no_response") == 0 || strcmp(v.key, "no_ac") == 0 ||
+                       strcmp(v.key, "link_lost") == 0;
+  if (!std::isnan(v.reduced_to))
+    set_textf(objects.chg_status_label, "%s: %.0f A", v.text, v.reduced_to);
+  else
+    set_text(objects.chg_status_label, v.text);
+  set_text_color(objects.chg_status_label,
+                 lv_color_hex(problem ? COLOR_BAD : strcmp(v.key, "reduced") == 0 ? COLOR_WARN : COLOR_TEXT));
+  if (std::isnan(v.voltage))
+    set_text(objects.chg_battery_label, "Battery --");
+  else
+    set_textf(objects.chg_battery_label, "Battery %.1f V", v.voltage);
+
+  struct {
+    lv_obj_t *panel, *name, *note, *power, *current;
+  } slots[] = {
+      {objects.chg_a_panel, objects.chg_a_name, objects.chg_a_state, objects.chg_a_power, objects.chg_a_current},
+      {objects.chg_b_panel, objects.chg_b_name, objects.chg_b_state, objects.chg_b_power, objects.chg_b_current},
+  };
+  for (uint8_t i = 0; i < 2; i++) {
+    auto &s = slots[i];
+    set_hidden(s.panel, i >= v.count);
+    if (i >= v.count)
+      continue;
+    const auto &it = v.items[i];
+    set_textf(s.name, "Charger %s", it.name);
+    set_text(s.note, it.note);
+    set_text_color(s.note, lv_color_hex(!it.ok ? COLOR_BAD : it.charging ? COLOR_OK : COLOR_MUTED));
+    if (std::isnan(it.power))
+      set_text(s.power, "--");
+    else
+      set_textf(s.power, "%.0f W", it.power);
+    if (std::isnan(it.current))
+      set_text(s.current, "--");
+    else
+      set_textf(s.current, "%.1f A", it.current);
+  }
+
+  // The limit being dialled in is shown until the chargers report it.
+  const uint32_t now = millis();
+  if (!std::isnan(s_chg_want) && !s_chg_unsent &&
+      (v.limit == s_chg_want || (now - s_chg_want_ms) >= CHG_WANT_KEEP_MS))
+    s_chg_want = NAN;
+  const float limit = std::isnan(s_chg_want) ? v.limit : s_chg_want;
+  if (std::isnan(limit)) {
+    set_text(objects.chg_limit_label, "--");
+    set_text(objects.chg_total_label, "");
+  } else {
+    set_textf(objects.chg_limit_label, "%.0f A", limit);
+    if (v.count > 1)
+      set_textf(objects.chg_total_label, "%.0f A total", limit * v.count);
+    else
+      set_text(objects.chg_total_label, "");
+  }
+  const bool live = !offline && !std::isnan(limit);
+  set_enabled(objects.chg_minus_button, live && limit > v.min);
+  set_enabled(objects.chg_plus_button, live && limit < v.max);
+  set_enabled(objects.chg_hold_button, !offline);
+  set_text(objects.chg_hold_label, v.hold ? "Release hold" : "Hold charging");
+  set_bg_color(objects.chg_hold_button, lv_color_hex(v.hold ? COLOR_BAR : COLOR_PANEL));
 }
 
 void SmartgenHSC941Display::show_(lv_obj_t *label, sensor::Sensor *s, const char *fmt, float scale, float offset) {

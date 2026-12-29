@@ -58,6 +58,41 @@ class BusCompanion {
   virtual void append_status_json(std::string &out) {}
 };
 
+// A load the panel can take off the generator before the transfer switch
+// moves (the battery chargers, see components/genset_charger). The hub asks
+// for the shed and holds the command back until it is done; see
+// write_coil(). request_shed() and is_shed() are called from the poll task or
+// the HTTP task and must not block; the rest are called from the HTTP task or
+// the main loop.
+// What a load controller shows of itself, for a local display.
+struct LoadView {
+  char key[16];   // status, as in the status JSON ("house", "charging", ...)
+  char text[48];  // the same for people
+  bool hold;
+  float limit, min, max;  // A per charger; limit NaN until known
+  float reduced_to;       // NaN unless cut back for a frequency sag
+  float voltage;          // battery, NaN unknown
+  uint8_t count;
+  struct Item {
+    char name[12];
+    char note[32];  // "charging", "paused", "offline", an error...
+    bool ok;        // false: the note is a problem
+    bool charging;
+    float power, current;  // NaN unknown or out of reach
+  } items[4];
+};
+
+class LoadController {
+ public:
+  // Main loop only. False: nothing to show.
+  virtual bool get_view(LoadView *out) { return false; }
+  virtual void request_shed() = 0;
+  virtual bool is_shed() = 0;
+  // The user's controls, for the web and display components.
+  virtual void set_hold(bool hold) = 0;
+  virtual void set_limit(float amps) = 0;
+};
+
 class SmartgenButton : public button::Button, public Component {
  public:
   void set_parent(SmartgenHSC941 *parent) { this->parent_ = parent; }
@@ -165,6 +200,23 @@ class SmartgenHSC941 : public PollingComponent {
   bool read_holding_registers_from(uint8_t unit, uint16_t start_address, uint16_t quantity, uint16_t *reg_data);
   LinkError get_last_transaction_error() const { return this->txn_error_; }
 
+  // --- A load to shed before the transfer switch moves (see LoadController) ---
+  // Set before setup() runs (from generated code).
+  void set_load_controller(LoadController *c) { this->load_controller_ = c; }
+  LoadController *get_load_controller() const { return this->load_controller_; }
+  // Longest a command is held back waiting for the shed. It is always sent.
+  static const uint32_t SHED_WAIT_MS = 3000;
+  // Status coil 7 (generator on load) from the last good poll: where the
+  // transfer switch is, when the controller operates it.
+  bool is_gen_on_load() const { return this->get_coil(7); }
+  // Engine running status (register 0x0022) from the last good poll, -1 before
+  // the first. Check has_fresh_data() before acting on it.
+  int get_engine_state() const { return this->engine_state_; }
+  // Set by whoever runs the engine without meaning to load it (the web
+  // component's exercise scheduler without load transfer).
+  void set_exercise_unloaded(bool v) { this->exercise_unloaded_ = v; }
+  bool is_exercise_unloaded() const { return this->exercise_unloaded_; }
+
   // Communication health
   bool is_connected() const { return this->comm_failures_ < MAX_FAILURES; }
   // True once at least one poll has succeeded and the link has not been lost
@@ -226,9 +278,6 @@ class SmartgenHSC941 : public PollingComponent {
   bool is_emergency_stop() const {
     return (this->emergency_stop_bs_ && this->emergency_stop_bs_->state) ||
            (this->emergency_stop_input_bs_ && this->emergency_stop_input_bs_->state);
-  }
-  bool is_gen_on_load() const {
-    return (this->gen_on_load_bs_ && this->gen_on_load_bs_->state);
   }
 
   // Sensor accessors (for companion components: web, display)
@@ -473,6 +522,17 @@ class SmartgenHSC941 : public PollingComponent {
     LinkError error;
   };
   TaskHandle_t poll_task_{nullptr};
+  TaskHandle_t main_task_{nullptr};  // the task setup() ran on: the main loop
+
+  LoadController *load_controller_{nullptr};
+  volatile int engine_state_{-1};
+  volatile bool exercise_unloaded_{false};
+  void wait_for_load_shed_(uint16_t coil_address);
+  // A wait that ran out: commands that follow within SHED_BURST_MS are part of
+  // the same action (stop, then auto) and are not held again.
+  static const uint32_t SHED_BURST_MS = 10000;
+  volatile bool shed_timed_out_{false};
+  volatile uint32_t shed_timed_out_ms_{0};
   SemaphoreHandle_t poll_mutex_{nullptr};
   volatile bool poll_data_ready_{false};
   PollResult poll_result_{};

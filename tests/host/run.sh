@@ -15,6 +15,14 @@ g++ -std=gnu++17 -g -fsanitize=address,undefined -Wall -Istubs -I"$SRC" -I"$SRC/
     test_hub.cpp "$SRC/smartgen_hsc941.cpp" "$SRC/../speeduino_modbus/speeduino_modbus.cpp" -o "$OUT/test_hub"
 
 status=0
+
+# The charger sequencing rule is plain C++: no gateway needed.
+GC=../../components/genset_charger
+g++ -std=gnu++17 -g -fsanitize=address,undefined -Wall -I"$GC" \
+    test_sequencer.cpp "$GC/charge_sequencer.cpp" "$GC/charger_link.cpp" "$GC/charger_core.cpp" -o "$OUT/test_sequencer"
+echo "== sequencer =="
+"$OUT/test_sequencer" | tail -1 || status=1
+
 port=15020
 for mode in tcp rtu; do
   port=$((port + 1))

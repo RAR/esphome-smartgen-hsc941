@@ -201,6 +201,7 @@ void SmartgenHSC941::set_flow_control_(bool transmit) {
 //  Component Setup
 // ============================================================
 void SmartgenHSC941::setup() {
+  this->main_task_ = xTaskGetCurrentTaskHandle();
   ESP_LOGCONFIG(TAG, "Setting up SmartGen HSC941...");
   // TCP transports connect lazily from the poll task once the network is up.
   if (!this->is_tcp_() && !this->init_uart_())
@@ -787,7 +788,42 @@ bool SmartgenHSC941::read_holding_registers_from(uint8_t unit, uint16_t start_ad
 // ============================================================
 //  Write Single Coil (Function Code 05H)
 // ============================================================
+// Coils 5 and 6 move the transfer switch; 1 (stop) and 3 (auto, which ends a
+// manually started run) take the set off load when it is on load. Give the
+// load controller the chance to pause the chargers first, so the switch moves
+// unloaded. The command is held for at most SHED_WAIT_MS and then sent
+// whatever happened. On the main loop there is no wait: that is the task that
+// would carry out the shed.
+void SmartgenHSC941::wait_for_load_shed_(uint16_t coil_address) {
+  LoadController *load = this->load_controller_;
+  if (load == nullptr)
+    return;
+  const bool moves_switch = coil_address == 5 || coil_address == 6;
+  const bool ends_run = coil_address == 1 || coil_address == 3;
+  if (!moves_switch && !(ends_run && this->is_gen_on_load()))
+    return;
+  load->request_shed();
+  if (xTaskGetCurrentTaskHandle() == this->main_task_)
+    return;
+  const uint32_t start = now_ms();
+  // The chargers were just given their time and did not answer: the commands
+  // that follow in the same action (stop, then auto) are not held as well.
+  if (this->shed_timed_out_ && (start - this->shed_timed_out_ms_) < SHED_BURST_MS)
+    return;
+  this->shed_timed_out_ = false;
+  while (!load->is_shed() && (now_ms() - start) < SHED_WAIT_MS)
+    vTaskDelay(pdMS_TO_TICKS(50));
+  if (!load->is_shed()) {
+    this->shed_timed_out_ms_ = now_ms();
+    this->shed_timed_out_ = true;
+  }
+  if (!load->is_shed())
+    ESP_LOGW(TAG, "Coil %u: the load was not shed within %u ms, sending anyway", coil_address, (unsigned) SHED_WAIT_MS);
+}
+
 bool SmartgenHSC941::write_coil(uint16_t coil_address, bool value) {
+  this->wait_for_load_shed_(coil_address);
+
   uint8_t request[6];
   request[0] = this->address_;
   request[1] = FC_WRITE_SINGLE_COIL;
@@ -1352,6 +1388,7 @@ void SmartgenHSC941::process_register_data_(const uint16_t *data,
   // Register 0034: Engine Running Status
   v = get_reg(0x0022);
   if (v >= 0) pub(this->engine_running_status_sensor_, (float) (uint16_t) v);
+  if (v >= 0) this->engine_state_ = v;
 
   // Register 0035: Delay
   v = get_reg(0x0023);

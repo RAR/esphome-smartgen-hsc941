@@ -380,6 +380,17 @@ body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--bg)
 .ex-toggle{display:flex;align-items:center;gap:10px}
 .ex-toggle span{font-size:.82rem;font-weight:600}
 .ex-btns{display:flex;gap:8px;grid-column:1/-1;margin-top:4px}
+.chg-status{font-size:.82rem;font-weight:600;margin-bottom:6px}
+.chg-status span{display:block;color:var(--dim);font-size:.72rem;font-weight:500;margin-top:2px}
+.chg-sub{color:var(--dim);font-size:.7rem;font-weight:500;margin-left:6px}
+.chg-ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
+.chg-limit{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.75rem;color:var(--dim);font-weight:500}
+.chg-val{min-width:64px;text-align:center;color:var(--text);font-size:1.05rem;font-weight:700;font-variant-numeric:tabular-nums}
+.chg-step{width:44px;height:44px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:1.3rem;font-weight:700;line-height:1;cursor:pointer}
+.chg-step:hover:not(:disabled){border-color:var(--blue)}
+.chg-step:disabled,.chg-hold:disabled{opacity:.4;cursor:not-allowed}
+.chg-hold{background:var(--surface);color:var(--text);border:1px solid var(--border);min-height:44px}
+.chg-hold.on{background:var(--blue);color:#fff;border-color:var(--blue)}
 .ex-btn{padding:10px 20px;border-radius:6px;font-size:.78rem;font-weight:700;cursor:pointer;border:none;transition:all .15s;text-transform:uppercase;letter-spacing:.04em}
 .ex-btn:hover{filter:brightness(1.1)}
 .ex-btn-save{background:var(--blue);color:#fff}
@@ -642,6 +653,25 @@ html{scrollbar-color:var(--faint) var(--bg)}
  <div class="card">
   <div class="card-hd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M8 7h8m-8 4h8m-8 4h5"/></svg><h2>Inputs / Outputs</h2></div>
   <div class="card-body"><div class="io-grid" id="ioPanel"></div></div>
+ </div>
+</div>
+<!-- Battery chargers on the transfer switch (shown only when genset_charger is configured) -->
+<div class="row r-full" id="chgSection" style="display:none">
+ <div class="card">
+  <div class="card-hd"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="17" height="10" rx="2"/><line x1="22" y1="10.5" x2="22" y2="13.5"/><path d="M11 9.5l-2 2.5h3l-2 2.5"/></svg><h2>Chargers</h2><span class="badge badge-unk" id="chgBadge">--</span></div>
+  <div class="card-body">
+   <div class="chg-status" id="chgStatus">--</div>
+   <table class="dtable" id="chgRows"></table>
+   <div class="chg-ctl">
+    <div class="chg-limit"><span>Limit per charger</span>
+     <button class="chg-step" id="chgMinus" onclick="chgStep(-1)" aria-label="Lower the limit by 1 amp">&minus;</button>
+     <span class="chg-val"><span id="chgLimit">--</span><span class="dunit">A</span></span>
+     <button class="chg-step" id="chgPlus" onclick="chgStep(1)" aria-label="Raise the limit by 1 amp">+</button>
+     <span id="chgTotal"></span>
+    </div>
+    <button class="ex-btn chg-hold" id="chgHold" onclick="chgHold()">Hold charging</button>
+   </div>
+  </div>
  </div>
 </div>
 <!-- Ignition module (second Modbus device; shown only when configured) -->
@@ -1064,6 +1094,65 @@ const IGN_FLAGS=[
  {k:'prot_rpm',l:'RPM Limit',c:'red'},{k:'prot_coolant',l:'Coolant',c:'red'},{k:'prot_oil',l:'Oil',c:'red'},
  {k:'prot_boost',l:'Boost',c:'red'},{k:'prot_afr',l:'AFR',c:'red'},{k:'io_error',l:'I/O Pin Error',c:'red'}
 ];
+/* ── Chargers (genset_charger) ── */
+const CHG_BADGE={house:['HOUSE POWER','unk'],transfer:['PAUSED','unk'],starting:['STARTING','conn'],charging:['CHARGING','conn'],
+ reduced:['REDUCED','unk'],held:['HELD','unk'],link_lost:['LINK LOST','disc'],offline:['OFFLINE','disc'],no_response:['NO REPLY','disc'],no_ac:['NO AC','disc']};
+let chgSeen=false,chgLast=null,chgWant=null,chgWantUntil=0,chgTimer=null;
+function chgNum(v,d){return v==null?'\u2014':v.toFixed(d);}
+function updateChargers(c){
+ const sec=document.getElementById('chgSection');if(!sec)return;
+ if(!c){if(!chgSeen)return;c={status:'offline',text:'No contact with the monitor',hold:false,limit:null,chargers:[]};}
+ chgSeen=true;chgLast=c;sec.style.display='';
+ const b=CHG_BADGE[c.status]||['--','unk'],bd=document.getElementById('chgBadge');
+ bd.textContent=b[0];bd.className='badge badge-'+b[1];
+ let st=esc(c.text||'');
+ if(c.reduced_to!=null)st+='<span>Limited to '+c.reduced_to+' A per charger until the frequency recovers.</span>';
+ else if(c.status==='house')st+='<span>The chargers are left as they are set. They are sequenced only around a generator run.</span>';
+ else if(c.status==='transfer')st+='<span>Paused so the transfer switch moves without load.</span>';
+ else if(c.status==='starting')st+='<span>The chargers are released one at a time.</span>';
+ document.getElementById('chgStatus').innerHTML=st;
+ let rows='',volt=null;
+ (c.chargers||[]).forEach(function(g){
+  let val,sub='';
+  if(!g.online)val='offline';
+  else if(!g.ac)val='no AC';
+  else{val=chgNum(g.power,0)+'<span class="dunit">W</span> \u00a0 '+chgNum(g.current,1)+'<span class="dunit">A</span>';
+   if(g.voltage!=null&&volt==null)volt=g.voltage;}
+  if(g.online){
+   if(!g.responding)sub='not responding';
+   else if(g.error&&g.error!=='none')sub=g.error;
+   else if(g.paused)sub=g.hold_reason&&g.hold_reason!=='none'?g.hold_reason:'paused';
+   else if(g.state)sub=g.state.toLowerCase();}
+  rows+='<tr><td class="dlbl">Charger '+esc(g.name)+(sub?'<span class="chg-sub">'+esc(sub)+'</span>':'')+'</td><td class="dval">'+val+'</td></tr>';});
+ rows+='<tr><td class="dlbl">Battery Voltage</td><td class="dval">'+chgNum(volt,2)+'<span class="dunit">V</span></td></tr>';
+ document.getElementById('chgRows').innerHTML=rows;
+ if(chgWant!=null&&(c.limit===chgWant||Date.now()>chgWantUntil))chgWant=null;
+ const lim=chgWant!=null?chgWant:c.limit,n=(c.chargers||[]).length;
+ document.getElementById('chgLimit').textContent=lim==null?'\u2014':lim;
+ document.getElementById('chgTotal').textContent=lim==null||n<2?'':'('+(lim*n)+' A total)';
+ const live=c.status!=='offline'&&lim!=null;
+ document.getElementById('chgMinus').disabled=!live||lim<=c.min;
+ document.getElementById('chgPlus').disabled=!live||lim>=c.max;
+ const hb=document.getElementById('chgHold');
+ hb.disabled=c.status==='offline';hb.textContent=c.hold?'Release hold':'Hold charging';hb.className='ex-btn chg-hold'+(c.hold?' on':'');
+}
+function chgPost(body,what){
+ fetch('/api/charger',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ .then(r=>r.json()).then(d=>{if(!d.ok)toast(what+' failed: '+(d.error||'not accepted'),'err',7000);setTimeout(poll,500);})
+ .catch(()=>toast(what+' failed: no contact with the monitor','err',7000));
+}
+function chgStep(d){
+ if(requirePin(function(){chgStep(d);}))return;
+ const c=chgLast;if(!c||c.limit==null)return;
+ let v=(chgWant!=null?chgWant:c.limit)+d;v=Math.max(c.min,Math.min(c.max,v));
+ chgWant=v;chgWantUntil=Date.now()+8000;updateChargers(c);
+ clearTimeout(chgTimer);chgTimer=setTimeout(function(){chgPost({limit:chgWant},'Limit');},600);
+}
+function chgHold(){
+ const c=chgLast;if(!c)return;
+ if(c.hold)askConfirm({title:'Release the hold',msg:'The chargers are released and charge whenever they have power. On the generator they start one at a time.',ok:'Release',pin:true,run:()=>chgPost({hold:false},'Release')});
+ else askConfirm({title:'Hold charging',msg:'The chargers are paused and stay paused until you release the hold.',ok:'Hold',pin:true,run:()=>chgPost({hold:true},'Hold')});
+}
 let ignSeen=false;
 function ignDur(s){if(s==null)return'--';s=Math.floor(s);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
  return d?d+'d '+h+'h':h?h+'h '+m+'m':m?m+'m '+(s%60)+'s':s+'s';}
@@ -1236,7 +1325,7 @@ function update(d){
   const st=row?row.querySelector('.io-state'):null;
   if(st)st.textContent=live?(on?'ON':'OFF'):'--';
  });
- updateIgnition(d.ignition);
+ updateIgnition(d.ignition);updateChargers(d.charger);
  // Ambient temperature
  if(d.ambient_temp!=null){
   const ai=document.getElementById('ambItem');if(ai)ai.style.display='';
@@ -2174,7 +2263,7 @@ function relabelIO(d){
 }
 
 /* ── Multi-language ── */
-const I18N={es:{'Monitoring':'Monitoreo','Configuration':'Configuraci\u00f3n','Controller':'Controlador','History':'Historial','Controls':'Controles','Generator Output':'Salida Generador','Engine':'Motor','Alarms':'Alarmas','Inputs / Outputs':'E/S','Fuel Estimate':'Combustible','Exercise Schedule':'Ejercicio','Relay Thermostat':'Termostato','Maintenance Tracker':'Mantenimiento','Controller Parameters':'Par\u00e1metros del Controlador','Runtime &amp; Totals':'Totales','Runtime History':'Historial Ejecuci\u00f3n','Event Log':'Registro','Board Relays':'Rel\u00e9s','Ignition Module':'M\u00f3dulo de Encendido'},fr:{'Monitoring':'Surveillance','Configuration':'Configuration','Controller':'Contr\u00f4leur','History':'Historique','Controls':'Commandes','Generator Output':'Sortie G\u00e9n\u00e9rateur','Engine':'Moteur','Alarms':'Alarmes','Inputs / Outputs':'E/S','Fuel Estimate':'Carburant','Exercise Schedule':'Exercice','Relay Thermostat':'Thermostat','Maintenance Tracker':'Maintenance','Controller Parameters':'Param\u00e8tres Contr\u00f4leur','Runtime &amp; Totals':'Totaux','Runtime History':'Historique','Event Log':'Journal','Board Relays':'Relais','Ignition Module':'Module Allumage'}};
+const I18N={es:{'Monitoring':'Monitoreo','Configuration':'Configuraci\u00f3n','Controller':'Controlador','History':'Historial','Controls':'Controles','Generator Output':'Salida Generador','Engine':'Motor','Alarms':'Alarmas','Inputs / Outputs':'E/S','Fuel Estimate':'Combustible','Exercise Schedule':'Ejercicio','Relay Thermostat':'Termostato','Maintenance Tracker':'Mantenimiento','Controller Parameters':'Par\u00e1metros del Controlador','Runtime &amp; Totals':'Totales','Runtime History':'Historial Ejecuci\u00f3n','Event Log':'Registro','Board Relays':'Rel\u00e9s','Ignition Module':'M\u00f3dulo de Encendido','Chargers':'Cargadores'},fr:{'Monitoring':'Surveillance','Configuration':'Configuration','Controller':'Contr\u00f4leur','History':'Historique','Controls':'Commandes','Generator Output':'Sortie G\u00e9n\u00e9rateur','Engine':'Moteur','Alarms':'Alarmes','Inputs / Outputs':'E/S','Fuel Estimate':'Carburant','Exercise Schedule':'Exercice','Relay Thermostat':'Thermostat','Maintenance Tracker':'Maintenance','Controller Parameters':'Param\u00e8tres Contr\u00f4leur','Runtime &amp; Totals':'Totaux','Runtime History':'Historique','Event Log':'Journal','Board Relays':'Relais','Ignition Module':'Module Allumage','Chargers':'Chargeurs'}};
 let i18nDone=false;
 function applyI18n(lang){if(i18nDone||!lang||lang==='en')return;const t=I18N[lang];if(!t)return;i18nDone=true;
  document.querySelectorAll('.nav-tab').forEach(e=>{const k=e.textContent.trim();if(t[k])e.textContent=t[k];});
@@ -2215,6 +2304,14 @@ void SmartgenHSC941Web::loop() {
       this->exercise_step_();
     } else {
       this->check_exercise_schedule_();
+    }
+    // An exercise run that will not take the load: the chargers are not
+    // paused for a transfer that is not coming (see genset_charger).
+    if (this->controller_ != nullptr) {
+      const ExerciseState st = this->exercise_state_;
+      const bool running = st == ExerciseState::STARTING || st == ExerciseState::RUNNING || st == ExerciseState::COOLDOWN ||
+                           st == ExerciseState::STOPPING || st == ExerciseState::COMMS_LOST;
+      this->controller_->set_exercise_unloaded(running && !this->exercise_cfg_.load_transfer);
     }
   }
   // Check thermostat every 5 seconds
@@ -3504,6 +3601,15 @@ void SmartgenHSC941Web::start_server_() {
   };
   httpd_register_uri_handler(this->server_, &buzzer_post_uri);
 
+  // Battery chargers: hold and current limit (see components/genset_charger)
+  httpd_uri_t charger_post_uri = {
+      .uri = "/api/charger",
+      .method = HTTP_POST,
+      .handler = SmartgenHSC941Web::handle_api_charger_post_,
+      .user_ctx = this,
+  };
+  httpd_register_uri_handler(this->server_, &charger_post_uri);
+
   // Controller config (read-only, on-demand)
   httpd_uri_t config_get_uri = {
       .uri = "/api/config",
@@ -4595,6 +4701,59 @@ esp_err_t SmartgenHSC941Web::handle_api_runtime_history_(httpd_req_t *req) {
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
   return httpd_resp_send(req, json.c_str(), json.size());
+}
+
+// POST /api/charger: {"hold":true|false} or {"limit":<amps per charger>}.
+// The chargers belong to another component; it is reached through the hub's
+// LoadController, which clamps the limit to its own range.
+esp_err_t SmartgenHSC941Web::handle_api_charger_post_(httpd_req_t *req) {
+  auto *self = static_cast<SmartgenHSC941Web *>(req->user_ctx);
+  httpd_resp_set_type(req, "application/json");
+  auto *load = (self && self->controller_) ? self->controller_->get_load_controller() : nullptr;
+  if (load == nullptr) {
+    httpd_resp_set_status(req, "404 Not Found");
+    return httpd_resp_sendstr(req, R"({"ok":false,"error":"no charger"})");
+  }
+  int content_len = req->content_len;
+  if (content_len <= 0 || content_len > 128) {
+    httpd_resp_set_status(req, "400 Bad Request");
+    return httpd_resp_sendstr(req, R"({"ok":false,"error":"bad request"})");
+  }
+  char body[129];
+  int received = httpd_req_recv(req, body, content_len);
+  if (received <= 0) {
+    httpd_resp_set_status(req, "400 Bad Request");
+    return httpd_resp_sendstr(req, R"({"ok":false,"error":"bad request"})");
+  }
+  body[received] = '\0';
+
+  if (const char *key = strstr(body, "\"hold\"")) {
+    const char *colon = strchr(key, ':');
+    const bool on = colon != nullptr && strstr(colon, "true") != nullptr;
+    const bool off = colon != nullptr && strstr(colon, "false") != nullptr;
+    if (on == off) {
+      httpd_resp_set_status(req, "400 Bad Request");
+      return httpd_resp_sendstr(req, R"({"ok":false,"error":"bad hold"})");
+    }
+    load->set_hold(on);
+    self->log_event(on ? "Chargers: hold set" : "Chargers: hold released");
+  } else if (const char *key = strstr(body, "\"limit\"")) {
+    const char *colon = strchr(key, ':');
+    char *end = nullptr;
+    const float amps = colon != nullptr ? strtof(colon + 1, &end) : NAN;
+    if (colon == nullptr || end == colon + 1 || !(amps >= 0.0f && amps <= 1000.0f)) {
+      httpd_resp_set_status(req, "400 Bad Request");
+      return httpd_resp_sendstr(req, R"({"ok":false,"error":"bad limit"})");
+    }
+    load->set_limit(amps);
+    char evt[48];
+    snprintf(evt, sizeof(evt), "Chargers: limit set to %.0f A", amps);
+    self->log_event(evt);
+  } else {
+    httpd_resp_set_status(req, "400 Bad Request");
+    return httpd_resp_sendstr(req, R"({"ok":false,"error":"bad request"})");
+  }
+  return httpd_resp_sendstr(req, R"({"ok":true})");
 }
 
 esp_err_t SmartgenHSC941Web::handle_api_buzzer_post_(httpd_req_t *req) {

@@ -19,6 +19,7 @@ Running. Coils that change this:
   70 FC06 is applied but not acknowledged (tcp: exception 0x0B, rtu: silence)
   71 FC06 is acknowledged but not applied
   72 clear 70/71              73 engine state reads 9 (Running)   74 Standby
+  75 status coil 7 (generator on load) reads set                  76 clear 75
 """
 import socket, struct, sys, time
 mode, port = sys.argv[1], int(sys.argv[2])
@@ -42,7 +43,7 @@ def speeduino(fc, addr, qty):
     return bytes([fc, qty * 2]) + b''.join(struct.pack('>H', r) for r in regs[addr:addr + qty])
 def handle(unit, pdu):
     """returns (response pdu or None for silence, action)"""
-    global fault, unit2, cfgfault, engine_state
+    global fault, unit2, cfgfault, engine_state, on_load
     fc = pdu[0]; addr, val = struct.unpack('>HH', pdu[1:5])
     if unit == 2 and not (fc in (1, 3) and fault): return speeduino(fc, addr, val), None
     if fc in (1, 3) and fault == 'gw': return bytes([fc | 0x80, 0x0B]), None
@@ -50,7 +51,7 @@ def handle(unit, pdu):
     if fc == 1:
         n = (val + 7) // 8; bits = bytearray(n)
         for i in range(val):
-            if (addr + i) % 3 == 0: bits[i // 8] |= 1 << (i % 8)
+            if (addr + i) % 3 == 0 or (on_load and addr + i == 7): bits[i // 8] |= 1 << (i % 8)
         return bytes([1, n]) + bytes(bits), None
     if fc == 3:
         if addr >= 1000 and addr + val > 1159: return bytes([0x83, 2]), None
@@ -67,8 +68,9 @@ def handle(unit, pdu):
         if addr in (60, 61, 62): unit2 = {60: 'absent', 61: 'v2', 62: None}[addr]
         if addr in (70, 71, 72): cfgfault = {70: 'noecho', 71: 'ignore', 72: None}[addr]
         if addr in (73, 74): engine_state = 9 if addr == 73 else 0
+        if addr in (75, 76): on_load = addr == 75
         return pdu, {50: 'drop', 98: 'exit'}.get(addr)
-fault = None; unit2 = None; frames = replies = 0; cfgfault = None; engine_state = 9; settings = {}
+fault = None; unit2 = None; frames = replies = 0; cfgfault = None; engine_state = 9; settings = {}; on_load = False
 def reg(a):
     """unit 1 holding register a"""
     if a == 0x22: return engine_state

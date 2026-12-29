@@ -19,14 +19,14 @@ esphome logs smartgen_hsc941.yaml       # serial/network log monitor
 The hub's TCP transports have a host test that needs only `g++` and `python3`:
 
 ```bash
-tests/host/run.sh    # builds the hub and speeduino_modbus against stub headers (ASan/UBSan), runs them against a fake gateway
+tests/host/run.sh    # charger sequencing rule (plain C++), then the hub and speeduino_modbus against stub headers (ASan/UBSan) and a fake gateway
 ```
 
-Run it after touching `smartgen_hsc941.cpp` or `speeduino_modbus.cpp`. There are no linters or CI pipelines, and nothing tests the UART path, the web component or the display.
+Run it after touching `smartgen_hsc941.cpp`, `speeduino_modbus.cpp` or anything in `genset_charger`. There are no linters or CI pipelines, and nothing tests the UART path, the web component or the display.
 
 ## Architecture
 
-Four ESPHome components, all under `components/`:
+Five ESPHome components, all under `components/`:
 
 ### `smartgen_hsc941` — Modbus RTU driver (hub)
 - **`__init__.py`** — ESPHome config schema and `to_code()` for the hub component
@@ -56,6 +56,13 @@ Transport is chosen in YAML: `tx_pin`/`rx_pin` (local RS485 UART; `rs485_hw_mode
 - `sensor.py` / `binary_sensor.py` map config keys to the `SensorId` / `FlagId` enums; the register and scaling tables (`SENSOR_DEFS`, `FLAG_DEFS`) in the `.cpp` are indexed by those enums, so keep the order in step.
 - Web dashboard: `append_status_json()` adds an `"ignition"` block to the hub's status JSON (via `BusCompanion`, so the web component never includes this one); the page's `updateIgnition()` shows the Ignition Module card only when that block is present.
 - Verified against the fake gateway only; no hardware has run it.
+
+### `genset_charger` — battery chargers behind the transfer switch (optional)
+- Shows, controls and sequences chargers that are fed from the house or, when the HSC941 reports generator on load (status coil 7), from the generator. The rule is in the README section "Battery Chargers"; the design is `docs/superpowers/specs/2026-12-28-charger-control-design.md` (git-ignored, may be absent).
+- It knows nothing about MQTT or any charger: the YAML hands it a pause switch, a limit number and an online binary sensor per charger. Never put topics or device names in the component.
+- Three plain C++ classes with no ESPHome includes hold every decision and are host-tested (`tests/host/test_sequencer.cpp`, run by `tests/host/run.sh`): `ChargeSequencer` (the rule), `ChargerLink` (one charger's commands, retries, outside changes), `ChargerCore` (the two together, plus what to do about outside changes). `GensetCharger` is glue: entities in, commands out, NVS, status JSON. Put new behaviour in the pure classes, test first.
+- It implements the hub's `LoadController`: `write_coil()` asks it to shed before coils 5 and 6 (gen switch), and before 1 and 3 (stop, auto) when on load, and waits up to `SHED_WAIT_MS` unless it is running on the main loop (the main loop is what carries out the shed). The web and display reach the user's controls (`set_hold`, `set_limit`) through `hub->get_load_controller()`, never by including this component; the display reads what to show with `get_view(LoadView *)` (main loop only) and hides its Chargers tab when no load controller is registered. It is also a `BusCompanion`, only for the poll tick and `append_status_json()` (the `"charger"` block).
+- On house power it must send nothing. `core_house_sends_nothing` and `core_house_changes_are_not_fought` guard that; keep them passing.
 
 The web and display components reference the hub via `smartgen_hsc941_id` and calls its accessor methods (`get_engine_rpm()`, `build_sensors_json()`, `is_engine_running()`, etc.).
 

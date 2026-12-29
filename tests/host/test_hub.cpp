@@ -3,6 +3,7 @@
 #define protected public
 #include "smartgen_hsc941.h"
 #include "speeduino_modbus.h"
+#include "esp_timer.h"
 #include <unistd.h>
 #include <cassert>
 using namespace esphome; using namespace esphome::smartgen_hsc941;
@@ -183,6 +184,50 @@ int main(int argc, char **argv) {
     CHECK(!hub.write_coil(51, true)); CHECK(hub.sock_ < 0);
     CHECK(hub.write_coil(1, true));
   }
+  // 6i: a load controller is asked to take the load off before a command that
+  // moves the transfer switch or ends a run on load, and the command waits for
+  // it, but never longer than SHED_WAIT_MS.
+  { struct FakeLoad : LoadController {
+      int asked = 0; int64_t t0 = 0; int after_ms = -1; bool shed = false;
+      void request_shed() override { asked++; t0 = esp_timer_get_time(); }
+      bool is_shed() override { return shed || (after_ms >= 0 && asked > 0 && (esp_timer_get_time() - t0) / 1000 >= after_ms); }
+      void set_hold(bool) override {}
+      void set_limit(float) override {}
+    } load;
+    // The host has no tasks: say the main loop is some other task, as it is
+    // for the poll task and the HTTP task on the device.
+    hub.main_task_ = (TaskHandle_t) 2;
+    auto timed = [&](uint16_t coil) { int64_t a = esp_timer_get_time(); CHECK(hub.write_coil(coil, true)); return (int) ((esp_timer_get_time() - a) / 1000); };
+    CHECK(hub.get_load_controller() == nullptr);
+    CHECK(hub.write_coil(75, true)); CHECK(hub.write_coil(73, true)); poll();
+    CHECK(hub.is_gen_on_load()); CHECK(hub.get_engine_state() == 9);
+    CHECK(timed(1) < 500);                      // no controller registered: as before
+    hub.set_load_controller(&load); CHECK(hub.get_load_controller() == &load);
+    load.after_ms = 200; int t = timed(1);      // stop on load: waits for the shed
+    CHECK(t >= 200 && t < 1000); CHECK(load.asked == 1);
+    load.after_ms = -1; load.asked = 0; t = timed(1);  // charger never answers: sent anyway
+    CHECK(t >= 3000 && t < 3500); CHECK(load.asked == 1);
+    load.shed = true; CHECK(timed(3) < 500);    // already shed
+    load.shed = false; load.after_ms = 200; load.asked = 0; hub.shed_timed_out_ = false;
+    { int64_t a = esp_timer_get_time();         // the exercise abort: 5, 1, 3 wait once between them
+      CHECK(hub.write_coil(5, true)); CHECK(hub.write_coil(1, true)); CHECK(hub.write_coil(3, true));
+      t = (int) ((esp_timer_get_time() - a) / 1000); CHECK(t >= 200 && t < 1000); }
+    load.after_ms = -1; load.asked = 0;
+    { int64_t a = esp_timer_get_time();         // the same burst with a silent charger: one wait, not three
+      CHECK(hub.write_coil(5, true)); CHECK(hub.write_coil(1, true)); CHECK(hub.write_coil(3, true));
+      t = (int) ((esp_timer_get_time() - a) / 1000); CHECK(t >= 3000 && t < 3600); CHECK(load.asked == 3); }
+    load.asked = 0;
+    hub.main_task_ = nullptr;                   // called on the main loop itself: asked, but no wait
+    CHECK(timed(1) < 500); CHECK(load.asked == 1);
+    hub.main_task_ = (TaskHandle_t) 2;
+    CHECK(hub.write_coil(76, true)); poll(); CHECK(!hub.is_gen_on_load());
+    load.asked = 0; CHECK(timed(1) < 500); CHECK(timed(3) < 500); CHECK(load.asked == 0);  // not on load: nothing to shed
+    CHECK(timed(0) < 500); CHECK(timed(4) < 500); CHECK(load.asked == 0);                  // start, manual: never
+    load.shed = true; CHECK(timed(6) < 500); CHECK(load.asked == 1);                       // gen switch: always
+    CHECK(timed(5) < 500); CHECK(load.asked == 2);
+    CHECK(!hub.is_exercise_unloaded()); hub.set_exercise_unloaded(true); CHECK(hub.is_exercise_unloaded()); hub.set_exercise_unloaded(false);
+    hub.set_load_controller(nullptr); hub.main_task_ = nullptr;
+    CHECK(hub.write_coil(74, true)); poll(); CHECK(hub.get_engine_state() == 0); }
   // 6h: shutdown closes the connection and opens no new one
   CHECK(hub.sock_ >= 0); hub.on_shutdown(); CHECK(hub.sock_ < 0);
   CHECK(!hub.write_coil(0, true)); CHECK(hub.sock_ < 0);

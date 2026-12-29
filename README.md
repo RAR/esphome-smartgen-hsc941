@@ -175,6 +175,7 @@ Once flashed, open `http://<device-ip>:8080` in a browser. The dashboard auto-re
 | `GET` | `/api/status` | Full JSON status (sensors + binary sensors + connection state; `link_error` gives the reason when offline) |
 | `POST` | `/api/command` | Send coil command. Body: `{"coil": N}` where N is 0,1,3,4,5,6,7 |
 | `GET` | `/api/config` | Read the controller's settings table (registers 0x0042–0x00E9, raw values). With `allow_settings_write` it also lists the writable settings as `rw: [[address, min, max, dangerous], …]` |
+| `POST` | `/api/charger` | Battery chargers (needs `genset_charger`, else 404). Body: `{"hold": true}`, `{"hold": false}` or `{"limit": N}` (A per charger; clamped to the component's range) |
 | `POST` | `/api/config` | Change one setting. Body: `{"addr": N, "value": V}`, read address and raw register value, plus `"pin": "…"` for a dangerous setting. Answers 403 unless `allow_settings_write` is set |
 
 **Coil command values:**
@@ -321,6 +322,59 @@ The module is read once per hub `update_interval`, after the controller's own po
 Every entry is optional.
 
 With the web dashboard configured, an **Ignition Module** card appears on the Monitoring tab. It needs no entities: it reads the component directly, so it shows every reading above whether or not you gave it a sensor. The touch display does not show the module.
+
+## Battery Chargers (Companion Component)
+
+`genset_charger` is for a set whose load is battery chargers fed through a transfer switch that the HSC941 operates: from the house normally, from the generator when the controller reports *generator on load*. It shows the chargers on the web dashboard, gives you two controls (hold charging, and the maximum current per charger), and looks after the engine around a run:
+
+- **On house power it does nothing.** The chargers stay as you, their own panel or Home Assistant set them.
+- **Before the load moves to the generator** (engine state Warming Up or Wait On-load, or a *gen switch on* command sent through this firmware) it notes which chargers were charging and pauses them, so the switch moves unloaded.
+- **On the generator**, with the engine in Running, it releases those chargers one after the other (`stagger_time` apart), so the load arrives in steps.
+- **If the frequency sags** below `sag_frequency` on two polls in a row it cuts every charger's limit by 20 % of the set maximum; after a minute above `recover_frequency` it raises it again, one step at a time. The limit changes at most once every 30 s.
+- **Before the load moves back** (*gen switch off*, *stop* or *auto* sent through this firmware: touch panel, web, Home Assistant button, exercise scheduler) the chargers are paused first. The command waits for them for at most 3 s and is then sent regardless.
+- **Back on house power** each charger is put back in the pause state it was found in.
+
+What it cannot do: a stop or transfer made on the controller's own keypad, a shutdown alarm, or the remote-start input dropping opens the switch under load. The component only tidies up afterwards. And the chargers are reached over whatever link you give it, so nothing protective depends on it; the controller's own shutdowns stay the protection.
+
+On the touch panel the same controls are on a **Chargers** tab (shown only when `genset_charger` is configured): the first two chargers, the limit (a tap is 1 A, holding the button steps 5 A) and Hold / Release, each behind a confirmation.
+
+The component does not know how the chargers are reached. You hand it ordinary ESPHome entities and back them with whatever the charger speaks (MQTT topics, a Modbus controller):
+
+```yaml
+genset_charger:
+  smartgen_hsc941_id: genset
+  chargers:                 # 1 to 4, in the order they are released
+    - name: A
+      pause_switch_id: charger_a_pause       # switch, on = paused
+      current_limit_id: charger_a_limit      # number, A for the whole charger
+      online_id: charger_a_online            # binary_sensor
+      ac_present_id: charger_a_ac            # optional binary_sensor
+      state_id: charger_a_state              # optional text_sensors, shown only
+      hold_reason_id: charger_a_hold_reason
+      error_id: charger_a_error
+      output_power_id: charger_a_power       # optional sensors, shown only
+      output_current_id: charger_a_current
+      battery_voltage_id: charger_a_battery
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `nominal_frequency` | `60` | 50 or 60 Hz; sets the two defaults below |
+| `sag_frequency` | nominal − 1.5 | Below this on two polls in a row, the current is cut |
+| `recover_frequency` | nominal − 0.5 | Above this for 60 s, the current is raised one step |
+| `min_current` / `max_current` | `5` / `100` | Range of the limit, A per charger |
+| `stagger_time` | `45s` | Wait between releasing one charger and the next |
+| `link_loss_timeout` | `30s` | Controller unreachable this long while charging on the generator: pause |
+
+Three things the entities must get right:
+
+- **The pause switch must report what the charger reports**, not what was last asked for (`optimistic: false` on a template switch), and must have **`restore_mode: DISABLED`**. Any other restore mode sends a command at every boot, and "off" releases the charger.
+- **`online` must go false when the link to the charger is lost**, including the link in between (with MQTT: set it false in `mqtt: on_disconnect:`). Otherwise old values are shown as current.
+- **Commands should not be retained**, or the charger replays an old one when it restarts.
+
+A command counts only once the charger reports the new value back. Unanswered, it is sent again after 5 s, three times, then every 30 s with "Charger not responding" on the card. A pause made somewhere else during a generator run is treated as a hold (the panel never resumes over it); the set maximum follows what the chargers report when it is changed elsewhere.
+
+It needs the hub's `gen_frequency` sensor for the sag handling, and the `gen_on_load` status must follow the real transfer switch: until the HSC941 operates the switch, the flag never turns on and nothing is released on the generator. Before relying on it, start the set each way you will use and check the engine state reaches Running with *on load* set.
 
 ## Configuration
 
